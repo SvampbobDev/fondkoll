@@ -10,7 +10,7 @@ use egui_plot::{
 };
 use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
-use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot};
+use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot, Updater};
 
 use crate::history::HistoryView;
 use crate::settings::Settings;
@@ -18,7 +18,7 @@ use crate::settings::Settings;
 pub(crate) const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
 pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 90);
 pub(crate) const MUTED: Color32 = Color32::from_gray(150);
-const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
+pub(crate) const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
 
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -34,9 +34,11 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             let ctx = cc.egui_ctx.clone();
+            let updater = start_updater(&cfg, &cc.egui_ctx);
             let engine = fondkoll_engine::start(cfg, Some(note), Arc::new(move || ctx.request_repaint()));
             Ok(Box::new(FondkollApp {
                 engine,
+                updater,
                 selected: None,
                 tab: DetailTab::Today,
                 settings: Settings::default(),
@@ -45,6 +47,19 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// The update checker. Debug builds only notify: installing would replace
+/// the program under `target/`.
+fn start_updater(cfg: &Config, ctx: &egui::Context) -> Updater {
+    let current = env!("CARGO_PKG_VERSION").parse().expect("valid package version");
+    let exe = if cfg!(debug_assertions) {
+        None
+    } else {
+        std::env::current_exe().ok()
+    };
+    let ctx = ctx.clone();
+    Updater::start(&cfg.update, current, exe, Arc::new(move || ctx.request_repaint()))
 }
 
 /// Sections of the fund detail.
@@ -57,6 +72,7 @@ enum DetailTab {
 
 struct FondkollApp {
     engine: EngineHandle,
+    updater: Updater,
     selected: Option<Isin>,
     tab: DetailTab,
     settings: Settings,
@@ -163,6 +179,7 @@ impl FondkollApp {
             } else {
                 ui.label(format!("Open: {}", s.open_markets.join(", ")));
             }
+            crate::update::notice(ui, &self.updater);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .button("Settings")
@@ -174,6 +191,7 @@ impl FondkollApp {
                 if ui.button("Refresh").on_hover_text("Update now").clicked() {
                     self.engine.refresh();
                 }
+                crate::update::version_label(ui, &self.updater);
                 if let Some(n) = &s.config_note {
                     ui.label(RichText::new(n).small().color(MUTED));
                 }

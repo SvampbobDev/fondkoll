@@ -30,8 +30,7 @@ Follow-ups:
   newer: re-weight the largest positions from them and keep the rest of the full list.
 * **Explain the overshoot — S.** Robur Technology's fitted `scale` is 0.87. Check whether the fund uses a
   different FX fixing time or holds cash/derivatives missing from the filing, and model that instead of scaling.
-* **Bond holdings — M.** Map bonds to duration/currency-matched bond ETFs instead of leaving them untracked
-  (PLAN.md §5).
+* **Bond holdings — M.** Map bonds to duration/currency-matched bond ETFs instead of leaving them untracked.
 
 ## 3. Features
 
@@ -58,7 +57,7 @@ Follow-ups:
 
 ## 5. Data sources
 
-* **Morningstar NAVs (opt-in) — M.** Broadest coverage of non-Swedish share classes (PLAN.md §1.4, option C).
+* **Morningstar NAVs (opt-in) — M.** Broadest coverage of non-Swedish share classes.
   Fragile, so off by default.
 * **More issuer holdings — M each.** SPDR, Vanguard and Xtrackers files for ETFs and funds-of-funds.
 

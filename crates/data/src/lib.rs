@@ -17,12 +17,13 @@ pub mod resolve;
 pub mod store;
 pub mod traits;
 pub mod types;
+pub mod update;
 mod xml;
 pub mod yahoo;
 
 pub use calendar::TomlCalendar;
 pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain};
-pub use config::{Config, CountryProxies, Credentials, FundConfig, Secret};
+pub use config::{Config, CountryProxies, Credentials, FundConfig, Secret, UpdateConfig};
 pub use config_doc::{ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
 pub use error::{DataError, Result};
 pub use nav::{NavChain, NavChainResult};

@@ -45,6 +45,8 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 wiremock = "0.6.5"
 tempfile = "3.27.0"
+# Checks downloaded updates.
+sha2 = "0.11.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -117,6 +117,38 @@ impl Default for Defaults {
     }
 }
 
+/// Where new versions are published (GitHub `owner/name`).
+pub const DEFAULT_UPDATE_REPO: &str = "SvampbobDev/fondkoll";
+
+/// Checking for new versions.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConfig {
+    /// Look for a new release at start and once a day.
+    #[serde(default = "yes")]
+    pub check: bool,
+    /// GitHub repository whose releases are checked.
+    #[serde(default = "default_update_repo")]
+    pub repo: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_update_repo() -> String {
+    DEFAULT_UPDATE_REPO.to_owned()
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        UpdateConfig {
+            check: true,
+            repo: default_update_repo(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FundConfig {
@@ -199,6 +231,8 @@ pub struct Config {
     pub api: ApiConfig,
     #[serde(default)]
     pub defaults: Defaults,
+    #[serde(default)]
+    pub update: UpdateConfig,
     /// Identifier → symbol overrides for all funds.
     #[serde(default)]
     pub ticker_overrides: BTreeMap<String, Symbol>,

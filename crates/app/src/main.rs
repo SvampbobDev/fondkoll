@@ -10,6 +10,7 @@ mod history;
 mod lookup;
 mod settings;
 mod ui;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

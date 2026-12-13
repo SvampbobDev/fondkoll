@@ -11,6 +11,7 @@ mod engine;
 mod fund;
 mod model;
 mod pricing;
+pub mod updater;
 pub mod view;
 
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use tokio::sync::{mpsc, watch};
 
 pub use accuracy::Tuning;
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
+pub use updater::{UpdateState, Updater};
 pub use view::{
     AccuracyView, ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region,
     ResidualView, Snapshot, ValuationWindow,

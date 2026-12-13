@@ -8,8 +8,8 @@ holdings, live prices and FX, and compares the estimates with the official NAVs.
 **Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing code.** It maps the crates, the engine's step
 phases, the estimate model, storage, config and the data sources, and has recipes for common changes (new source,
 new UI value, new setting, new stored column). [docs/ROADMAP.md](docs/ROADMAP.md) lists planned improvements.
-[PLAN.md](PLAN.md) holds the original research and design; [fondkoll-prompt.md](fondkoll-prompt.md) the original
-requirements.
+`PLAN.md` (original research and design) and `fondkoll-prompt.md` (original requirements) are local notes,
+git-ignored and not in the repository; read them if present.
 
 ## Commands
 
@@ -25,7 +25,9 @@ cargo test -p fondkoll-data live_yahoo -- --ignored  # live network tests are #[
 ```
 
 Every change should end with fmt, clippy `-D warnings` and the workspace tests passing. Logging: set
-`FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Release builds use the Windows GUI subsystem, so
+`FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Releases are made on GitHub (Releases → Draft a new release, tag `vX.Y.Z`, publish);
+`.github/workflows/release.yml` builds the tag and attaches the program, and the app's update check finds it
+(`docs/ARCHITECTURE.md`, Updates). Release builds use the Windows GUI subsystem, so
 stdout is not visible; use `--once` for console output.
 
 ## Rules that are easy to break

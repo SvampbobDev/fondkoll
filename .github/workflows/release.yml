@@ -1,0 +1,87 @@
+# Builds the program for a release created on GitHub and attaches it.
+#
+# Create the release on GitHub (Releases → Draft a new release) with a new tag `vMAJOR.MINOR.PATCH`, e.g. v0.2.0,
+# and publish it. This workflow then builds that tag with the tag's version, runs the checks and tests, and uploads
+# fondkoll-windows-x86_64.exe and its .sha256, which the app's update check looks for. The app ignores a release
+# until the program is attached, and ignores pre-releases. If the workflow fails, fix the cause and re-run it from
+# the Actions tab.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  ASSET: fondkoll-windows-x86_64.exe
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Version from the tag
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+              throw "Release tag '$env:TAG' is not a version like v0.2.0"
+          }
+          $version = $Matches[1]
+          "VERSION=$version" >> $env:GITHUB_ENV
+          # The program reports the version it was built with (CARGO_PKG_VERSION).
+          $path = Join-Path $PWD Cargo.toml
+          $toml = [IO.File]::ReadAllText($path)
+          $toml = ([regex]'(?m)^version\s*=\s*"[^"]*"').Replace($toml, "version = `"$version`"", 1)
+          [IO.File]::WriteAllText($path, $toml)
+          Select-String -Path Cargo.toml -Pattern '^version' | Select-Object -First 1
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release --bin fondkoll
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\fondkoll.exe "dist\$env:ASSET"
+          $hash = (Get-FileHash "dist\$env:ASSET" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText((Join-Path $PWD "dist\$env:ASSET.sha256"), "$hash  $env:ASSET`n")
+          "$env:ASSET $env:VERSION sha256 $hash"
+
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # The checksum first: the app installs only once the program is attached.
+          gh release upload $env:TAG "dist\$env:ASSET.sha256" --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "upload of the checksum failed" }
+          gh release upload $env:TAG "dist\$env:ASSET" --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "upload of the program failed" }

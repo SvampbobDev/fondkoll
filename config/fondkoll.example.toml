@@ -27,6 +27,11 @@ openfigi_key = { env = "OPENFIGI_API_KEY" }    # raises OpenFIGI rate limits
 sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # needed for SEC N-PORT; SEC asks for "Name email@example.com"
 eodhd_key = { env = "EODHD_API_KEY" }          # optional paid NAV source
 
+# New versions: checked at start and once a day; the app asks before installing.
+[update]
+check = true
+repo = "SvampbobDev/fondkoll"                 # GitHub releases to check
+
 # Source order used unless a fund says otherwise.
 #   fi_se      Swedish funds, Finansinspektionen quarterly filings
 #   sec_nport  US funds, SEC N-PORT filings (key: ticker or series id)

@@ -1,8 +1,7 @@
 # Fondkoll architecture
 
 A map of the code for people (and agents) changing it. It says where things live and how they connect, so a change
-can start in the right file. For the research behind the design (data sources, NAV options, the calculation model)
-see [PLAN.md](../PLAN.md).
+can start in the right file.
 
 ## Crates
 
@@ -37,6 +36,26 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 * The one exception is history, which is too large for every snapshot: the History tab (`app/src/history.rs`)
   reads the database through `Store::open_reader` (no migrations, `query_only`), caching results until
   `EngineStatus::last_update` changes. It needs the engine to have created the database first and retries if not.
+* Updates run apart from the engine, on their own thread (`engine/src/updater.rs`, `Updater`), so a config reload
+  keeps what they found. The UI reads `Updater::state()` and calls `check()` / `install()`.
+
+## Updates
+
+* `data/src/update.rs`: `GitHubReleases::latest` reads `/repos/<repo>/releases/latest` (drafts and pre-releases
+  ignored), `Version` parses and orders `vX.Y.Z[-pre]`. The program for this platform is the asset
+  `asset_name()` (`fondkoll-windows-x86_64.exe`); its SHA-256 comes from `<asset>.sha256` or GitHub's `digest`.
+  Downloads must lie under `https://github.com/<repo>/releases/download/` and match the checksum.
+* `install(exe, bytes)` writes `<exe>.new`, renames the running program to `<exe>.old` (Windows allows renaming a
+  running program, not overwriting it) and moves the new one in; `remove_old` deletes `.old` at the next start.
+* `Updater` checks 20 s after start and then daily, if `[update] check` is on. States: `Available` (with
+  `installable`) → `Downloading` → `Ready`; `CheckFailed` stays quiet (hover on the version label), `Failed`
+  (install) shows in the status bar. Debug builds only notify.
+* `app/src/update.rs`: the status-bar notice (Update / What's new / Restart) and the clickable version label.
+  Restart starts the program again from the path captured at start, with the same arguments, and closes this one.
+* Publishing: create and publish a release on GitHub with a new tag `vX.Y.Z`. `.github/workflows/release.yml`
+  (on `windows-latest`) then sets the workspace version from the tag, runs fmt/clippy/tests, builds, and attaches
+  the exe and its `.sha256`. Until the exe is attached the app ignores the release; it always ignores
+  pre-releases. `version` in `Cargo.toml` is only what local builds report.
 
 ## One engine step
 
@@ -98,6 +117,7 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
   `config/markets.toml`; users extend them from `fondkoll.toml` or a `markets.toml` next to it.
 * `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing
   the result as a `Config`, writes atomically. Used by the settings window.
+* `[update]`: `check` (default on) and `repo` (`DEFAULT_UPDATE_REPO`). Read once at start, not on reload.
 * Credentials (`[api]`) are `{ env = "...", value = "..." }`; the env var wins. Held as `Secret`, never logged.
   The SEC User-Agent must come from config/env only.
 
