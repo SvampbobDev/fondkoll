@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Fondkoll is a native Rust desktop app (egui/eframe) that estimates mutual funds' intraday returns from their
+holdings, live prices and FX, and compares the estimates with the official NAVs.
+
+**Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing code.** It maps the crates, the engine's step
+phases, the estimate model, storage, config and the data sources, and has recipes for common changes (new source,
+new UI value, new setting, new stored column). [docs/ROADMAP.md](docs/ROADMAP.md) lists planned improvements.
+[PLAN.md](PLAN.md) holds the original research and design; [fondkoll-prompt.md](fondkoll-prompt.md) the original
+requirements.
+
+## Commands
+
+```powershell
+cargo build --release --bin fondkoll                 # the app: target/release/fondkoll.exe
+cargo run --release -- --once                        # one update, prints estimates + accuracy, then exits
+cargo run --release -- --config path\to\fondkoll.toml
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p fondkoll-engine accuracy               # one crate, tests whose name contains "accuracy"
+cargo test -p fondkoll-data live_yahoo -- --ignored  # live network tests are #[ignore]d
+```
+
+Every change should end with fmt, clippy `-D warnings` and the workspace tests passing. Logging: set
+`FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Release builds use the Windows GUI subsystem, so
+stdout is not visible; use `--once` for console output.
+
+## Rules that are easy to break
+
+* `core` stays free of I/O, async and tokio.
+* The UI only reads the engine's `Snapshot`; new data reaches the UI through `engine/src/view.rs`.
+* SQLite migrations are append-only (`MIGRATIONS` in `data/src/store.rs`).
+* API keys and the SEC User-Agent come only from `fondkoll.toml` or environment variables (`[api]`), are held as
+  `Secret` and are never logged or hard-coded. Requests to Yahoo/Avanza use the generic `BROWSER_USER_AGENT`.
+* `fondkoll.toml` and `.data/` are git-ignored and local to the user; `config/fondkoll.example.toml` is the
+  documented template. Keep it in sync when adding settings.
+* Yahoo and Avanza endpoints are unofficial: failures must degrade to stale/missing data, never panic.
+* HTTP tests use recorded fixtures in `crates/data/tests/fixtures/` with `wiremock`.
+* Code, comments and docs are in English.

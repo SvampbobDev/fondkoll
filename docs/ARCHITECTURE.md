@@ -1,0 +1,138 @@
+# Fondkoll architecture
+
+A map of the code for people (and agents) changing it. It says where things live and how they connect, so a change
+can start in the right file. For the research behind the design (data sources, NAV options, the calculation model)
+see [PLAN.md](../PLAN.md).
+
+## Crates
+
+```
+core   (fondkoll-core)    domain types and maths. No I/O, no async, no tokio. Reusable by a future server.
+data   (fondkoll-data)    source traits, source adapters, HTTP plumbing, config, SQLite store.
+engine (fondkoll-engine)  the update loop: turns holdings + prices + FX into estimates, records and tunes them.
+app    (fondkoll)         the egui window, the settings window and the `--once` CLI. The only binary.
+```
+
+Dependencies point one way: `app → engine → data → core`. The UI never talks to a data source directly, except
+`app/src/lookup.rs`, which uses the Avanza client to search for funds in the settings window.
+
+## Threads and data flow
+
+```
+main thread (eframe)                       background thread (tokio runtime)
+───────────────────                        ────────────────────────────────
+FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ── Engine::step (loop)
+   Refresh button ── mpsc<Command> ─────────────────▶ wakes the loop
+   Settings save  ── watch<(Arc<Config>, note)> ────▶ rebuilds Sources + Engine
+```
+
+* `engine/src/lib.rs`: `start()` spawns the thread and `run()`. `EngineHandle` gives the UI `snapshot()`,
+  `refresh()`, `reload(cfg, note)`, `config()` and `shutdown()`.
+* `run()` loops `Engine::step`, then sleeps until `Engine::next_run`: at once while there is more work (symbol
+  resolution), `refresh_seconds` while a relevant market is open, otherwise until the next market open or valuation
+  instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine.
+* The engine publishes an immutable `Snapshot` (`engine/src/view.rs`) after each phase and at the end of a step.
+  **The UI reads only the Snapshot.** To show something new, add it to `FundView`/`EngineStatus` and fill it in
+  `Engine::snapshot` (`engine/src/engine.rs`).
+
+## One engine step
+
+`Engine::step` (`engine/src/engine.rs`) runs these phases in order. Each phase is cheap when it has nothing to do.
+
+| Phase | What it does | Main helpers |
+|---|---|---|
+| `ensure_holdings` | Loads holdings from the store or the fund's holdings chain; re-checks daily. Funds-of-funds are looked through (depth `LOOK_THROUGH_DEPTH`). | `data::chain::HoldingsChain`, `FundState::set_snapshot` |
+| `resolve_some` | Maps holdings (ISIN/CUSIP/…) to Yahoo symbols, largest weight first, a chunk per step. Results cached in `resolutions`. | `data::resolve`, `FundState::resolve_next` |
+| `update_navs` | Fetches official NAVs (`NAV_HISTORY_DAYS`) via the fund's NAV chain. | `data::nav::NavChain` |
+| `fit_models` | Fits the whole-fund ridge regression of NAV returns on proxies (`MIN_MODEL_OBS` days). | `core::regression` |
+| `update_references` | Prices at the fund's last valuation instant `R`, stored in `reference_prices`. | `engine::pricing` |
+| `poll_prices` | Latest quotes and FX for symbols whose market is open (Yahoo spark, batched). | `QuoteSource::latest` |
+| `backfill` | Fills gaps in today's intraday series from bars, flagged `backfilled`. | `Engine::fetch_bars` |
+| `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from 15-minute bars (`REPLAY_DAYS`). | `estimates_final` |
+| `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
+| `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
+
+## The estimate
+
+Everything is measured from the fund's **previous valuation instant `R`**, not from each market's close. The
+valuation point comes from config (`"16:00 Europe/Stockholm"` snapshot, or `"close 23:00 Europe/Stockholm"` = each
+market's last close before that time); parsing and instant maths are in `core/src/valuation.rs`, calendars in
+`data/src/calendar/`.
+
+1. **Signals** (`engine/src/model.rs` + `engine/src/pricing.rs`). Each holding gets the best signal: own listing
+   traded since `R` (`Live`) → ADR/GDR (`AltListing`, from `config/alt_listings.toml`) → country proxy while its
+   market is closed (`Proxy`, from `config/proxies.toml`) → `Stale` (flat) → `Untracked` (no listing).
+2. **Sum** (`core/src/estimate.rs`, `Estimate::compute`). Contribution = `w · ((1+r)(1+fx) − 1)`; hedged share
+   classes drop the FX term. Coverage = weight with a `Live`/`AltListing`/`Proxy`/`Cash` signal.
+3. **Residual**. Untracked holdings plus the undisclosed weight are modelled by the fund regression when its R² is
+   good enough, otherwise by country proxies weighted by the residual's country mix.
+4. **Tuning** (`engine/src/accuracy.rs`, `Tuning::from_finals`), from past finals vs. NAVs:
+   * `scale`: fund-wide multiplier on the estimate (Bayesian slope, prior 1).
+   * `residual_beta`: multiplier on the modelled part.
+   * `tracking_error`: EWMA RMSE of the error; drives confidence and the "typical error" band.
+5. **Confidence** (`core/src/confidence.rs`): coverage + residual quality, live share, holdings age, tracking
+   error, missing FX → a 0–1 score and Low/Medium/High.
+
+## Storage
+
+SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `resolutions`, `holdings_snapshots`
+(JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`.
+
+Schema changes: **append** a new SQL string to `MIGRATIONS`; never edit an existing one. `schema_version` is the
+number of migrations applied. Add the column to the matching struct (`IntradayPoint`, `FinalEstimate`) and to the
+`put_*`/read functions.
+
+## Config
+
+* `data/src/config.rs`: `Config` (serde from `fondkoll.toml`), `validate()`, `Config::locate()` (explicit path →
+  `FONDKOLL_CONFIG` → `./fondkoll.toml` → `%APPDATA%\fondkoll\fondkoll.toml`).
+* Bundled defaults compiled in with `include_str!`: `config/proxies.toml`, `config/alt_listings.toml`,
+  `config/markets.toml`; users extend them from `fondkoll.toml` or a `markets.toml` next to it.
+* `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing
+  the result as a `Config`, writes atomically. Used by the settings window.
+* Credentials (`[api]`) are `{ env = "...", value = "..." }`; the env var wins. Held as `Secret`, never logged.
+  The SEC User-Agent must come from config/env only.
+
+## Data sources
+
+All behind traits in `data/src/traits.rs`; registered in `Sources::from_config` (`engine/src/engine.rs`).
+
+| Kind | Trait | Implementations (id) | Chain |
+|---|---|---|---|
+| Holdings | `HoldingsSource` | `fi_se`, `sec_nport`, `ishares`, `manual`, `avanza` (+ `proxy`, handled by the engine) | `HoldingsChain` (`data/src/chain.rs`) |
+| NAV | `NavSource` | `avanza`, `yahoo`, `manual`, `eodhd` | `NavChain` (`data/src/nav/mod.rs`) |
+| Symbols | `SymbolResolver` | Yahoo search, OpenFIGI (`data/src/resolve/`) | tried in order |
+| Prices, FX | `QuoteSource`, `FxSource` | Yahoo (`data/src/yahoo.rs`) | single |
+| Calendars | `MarketCalendar` | `TomlCalendar` | single |
+
+Per fund, the order comes from `holdings`/`nav` in the fund's config or `[defaults]`. An entry may carry a
+parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` entry. HTTP helpers
+(`client`, `RateLimiter`, `send_with_retry`) are in `data/src/http.rs`.
+
+## UI
+
+* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid, fund detail (headline, intraday `chart`,
+  `contributors`, currency effect, modelled part, `accuracy` section with charts and table).
+* `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
+  `ConfigDocument`, then `EngineHandle::reload`.
+* `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
+* `app/src/main.rs`: argument parsing, config loading, logging (`FONDKOLL_LOG`), `--once`.
+
+## Recipes
+
+**New holdings source.** Add `data/src/holdings/<name>.rs` implementing `HoldingsSource` (return `Ok(None)` when the
+fund isn't covered), export it from `holdings/mod.rs`, register it in `Sources::from_config`, list it in the default
+order (`Config` defaults and `config/fondkoll.example.toml`) and in `HOLDINGS_SOURCES` in `app/src/settings.rs`.
+Test against a recorded fixture in `crates/data/tests/fixtures/` with `wiremock`; put a live check behind
+`#[ignore]`.
+
+**New NAV source.** Same, in `data/src/nav/`, implementing `NavSource`, added to the `NavChain` in
+`Sources::from_config` and to `NAV_SOURCES` in `settings.rs`.
+
+**New value in the UI.** Compute it in the engine, add a field to the view type in `engine/src/view.rs`, fill it in
+`Engine::snapshot`, draw it in `app/src/ui.rs`.
+
+**New config setting.** Field on `Config`/`FundConfig` (+ `validate`), setter on `ConfigDocument`/`FundEntry`
+(`config_doc.rs`), control in the matching settings tab, and a line in `config/fondkoll.example.toml`.
+
+**New stored value.** New migration in `MIGRATIONS`, struct field, `put_*`/read changes, a store test.
