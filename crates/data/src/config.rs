@@ -1,0 +1,431 @@
+//! `fondkoll.toml`: base currency, funds, source order and API credentials.
+//!
+//! API keys are never part of the code. Each one is read from an environment
+//! variable (name configurable) or, failing that, from the config file.
+//!
+//! Lookup order for the file: `--config <path>`, then `FONDKOLL_CONFIG`,
+//! then `./fondkoll.toml`, then the platform config directory
+//! (`%APPDATA%\fondkoll\fondkoll.toml` on Windows).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use fondkoll_core::{Currency, FundSpec, Isin, SecurityId, Symbol, ValuationPoint};
+use serde::Deserialize;
+
+use crate::error::{DataError, Result};
+use crate::types::FundQuery;
+
+pub const FILE_NAME: &str = "fondkoll.toml";
+pub const CONFIG_ENV: &str = "FONDKOLL_CONFIG";
+
+/// A credential. `Debug` never prints the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(***)")
+    }
+}
+
+/// One credential: the environment variable to read, with an optional
+/// value in the file as fallback.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialConfig {
+    /// Environment variable holding the value.
+    pub env: Option<String>,
+    /// Value stored in the config file (the environment variable wins).
+    pub value: Option<String>,
+}
+
+impl CredentialConfig {
+    /// Resolve with `get_env` (normally `std::env::var`); `default_env` is
+    /// used when no variable name is configured.
+    fn resolve(&self, default_env: &str, get_env: &dyn Fn(&str) -> Option<String>) -> Option<Secret> {
+        let var = self.env.as_deref().unwrap_or(default_env);
+        get_env(var)
+            .or_else(|| self.value.clone())
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(Secret)
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApiConfig {
+    /// Optional; raises OpenFIGI rate limits. Default variable `OPENFIGI_API_KEY`.
+    #[serde(default)]
+    pub openfigi_key: CredentialConfig,
+    /// SEC EDGAR requires a User-Agent with contact details, e.g.
+    /// `"Name name@example.com"`. Default variable `FONDKOLL_SEC_UA`.
+    #[serde(default)]
+    pub sec_user_agent: CredentialConfig,
+    /// Optional paid NAV source. Default variable `EODHD_API_KEY`.
+    #[serde(default)]
+    pub eodhd_key: CredentialConfig,
+}
+
+/// Credentials after reading the environment.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Credentials {
+    pub openfigi_key: Option<Secret>,
+    pub sec_user_agent: Option<Secret>,
+    pub eodhd_key: Option<Secret>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Defaults {
+    /// Holdings sources tried in order.
+    #[serde(default = "default_holdings")]
+    pub holdings: Vec<String>,
+    /// NAV sources tried in order.
+    #[serde(default = "default_nav")]
+    pub nav: Vec<String>,
+}
+
+fn default_holdings() -> Vec<String> {
+    ["fi_se", "manual", "proxy"].map(String::from).to_vec()
+}
+
+fn default_nav() -> Vec<String> {
+    ["avanza", "yahoo", "manual"].map(String::from).to_vec()
+}
+
+impl Default for Defaults {
+    fn default() -> Self {
+        Defaults {
+            holdings: default_holdings(),
+            nav: default_nav(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FundConfig {
+    pub isin: Isin,
+    pub name: String,
+    /// Currency of the published NAV; defaults to the base currency.
+    pub nav_currency: Option<Currency>,
+    #[serde(default)]
+    pub hedged: bool,
+    /// See [`ValuationPoint`]; default `"16:00 Europe/Stockholm"`.
+    pub valuation_point: Option<ValuationPoint>,
+    /// Overrides `[defaults] holdings` for this fund.
+    pub holdings: Option<Vec<String>>,
+    /// Overrides `[defaults] nav`; `"yahoo:0P0000XXXX.ST"` pins a symbol.
+    pub nav: Option<Vec<String>>,
+    /// Proxy symbols for the regression fallback, e.g. `["ACWI", "USDSEK=X"]`.
+    #[serde(default)]
+    pub proxies: Vec<Symbol>,
+    /// Per-source fund keys, e.g. `fi_se = "SE0005993078"`.
+    #[serde(default)]
+    pub source_keys: HashMap<String, String>,
+    /// Identifier → symbol overrides for this fund's holdings.
+    #[serde(default)]
+    pub ticker_overrides: BTreeMap<String, Symbol>,
+}
+
+fn default_valuation() -> ValuationPoint {
+    "16:00 Europe/Stockholm".parse().expect("valid default valuation point")
+}
+
+impl FundConfig {
+    pub fn spec(&self, base: Currency) -> FundSpec {
+        FundSpec {
+            isin: self.isin,
+            name: self.name.clone(),
+            nav_currency: self.nav_currency.unwrap_or(base),
+            hedged: self.hedged,
+            valuation: self.valuation_point.unwrap_or_else(default_valuation),
+        }
+    }
+
+    pub fn query(&self) -> FundQuery {
+        FundQuery {
+            isin: Some(self.isin),
+            name: Some(self.name.clone()),
+            source_keys: self.source_keys.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default = "default_base")]
+    pub base_currency: Currency,
+    /// Database, downloads and caches. Default: the platform data directory.
+    pub data_dir: Option<PathBuf>,
+    /// Folder with manual holdings files (`<ISIN>.toml`). Default: `<data_dir>/holdings`.
+    pub holdings_dir: Option<PathBuf>,
+    /// Seconds between live updates while a relevant market is open.
+    #[serde(default = "default_refresh")]
+    pub refresh_seconds: u64,
+    #[serde(default)]
+    pub api: ApiConfig,
+    #[serde(default)]
+    pub defaults: Defaults,
+    /// Identifier → symbol overrides for all funds.
+    #[serde(default)]
+    pub ticker_overrides: BTreeMap<String, Symbol>,
+    #[serde(default, rename = "fund")]
+    pub funds: Vec<FundConfig>,
+    /// Where the file was read from (set by [`Config::load`]).
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+}
+
+fn default_base() -> Currency {
+    Currency::SEK
+}
+
+fn default_refresh() -> u64 {
+    60
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config::from_toml("").expect("empty config is valid")
+    }
+}
+
+impl Config {
+    pub fn from_toml(text: &str) -> Result<Self> {
+        let cfg: Config = toml::from_str(text).map_err(|e| DataError::Config(e.to_string()))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| DataError::Config(format!("cannot read {}: {e}", path.display())))?;
+        let mut cfg = Self::from_toml(&text).map_err(|e| match e {
+            DataError::Config(m) => DataError::Config(format!("{}: {m}", path.display())),
+            other => other,
+        })?;
+        cfg.path = Some(path.to_owned());
+        Ok(cfg)
+    }
+
+    /// The config file to use: `explicit`, then `FONDKOLL_CONFIG`, then
+    /// `./fondkoll.toml`, then the platform config directory. Returns the
+    /// first that exists, or `None`.
+    pub fn locate(explicit: Option<&Path>) -> Option<PathBuf> {
+        let candidates = explicit
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(std::env::var_os(CONFIG_ENV).map(PathBuf::from))
+            .chain(std::iter::once(PathBuf::from(FILE_NAME)))
+            .chain(dirs::config_dir().map(|d| d.join("fondkoll").join(FILE_NAME)));
+        candidates.into_iter().find(|p| p.is_file())
+    }
+
+    fn validate(&self) -> Result<()> {
+        let mut seen = HashSet::new();
+        for f in &self.funds {
+            if !seen.insert(f.isin) {
+                return Err(DataError::Config(format!("fund {} is listed twice", f.isin)));
+            }
+            if f.name.trim().is_empty() {
+                return Err(DataError::Config(format!("fund {} needs a name", f.isin)));
+            }
+            for key in f.ticker_overrides.keys() {
+                parse_override_key(key)?;
+            }
+        }
+        for key in self.ticker_overrides.keys() {
+            parse_override_key(key)?;
+        }
+        if self.refresh_seconds < 10 {
+            return Err(DataError::Config("refresh_seconds must be at least 10".into()));
+        }
+        Ok(())
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        self.data_dir.clone().unwrap_or_else(|| {
+            dirs::data_local_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("fondkoll")
+        })
+    }
+
+    pub fn holdings_dir(&self) -> PathBuf {
+        self.holdings_dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir().join("holdings"))
+    }
+
+    pub fn database_path(&self) -> PathBuf {
+        self.data_dir().join("fondkoll.sqlite")
+    }
+
+    /// A user `markets.toml` next to the config file, if there is one.
+    pub fn markets_file(&self) -> Option<PathBuf> {
+        let p = self.path.as_deref()?.parent()?.join("markets.toml");
+        p.is_file().then_some(p)
+    }
+
+    pub fn fund(&self, isin: &Isin) -> Option<&FundConfig> {
+        self.funds.iter().find(|f| f.isin == *isin)
+    }
+
+    pub fn holdings_order<'a>(&'a self, fund: &'a FundConfig) -> &'a [String] {
+        fund.holdings.as_deref().unwrap_or(&self.defaults.holdings)
+    }
+
+    pub fn nav_order<'a>(&'a self, fund: &'a FundConfig) -> &'a [String] {
+        fund.nav.as_deref().unwrap_or(&self.defaults.nav)
+    }
+
+    /// Global overrides, with the fund's own on top when `fund` is given.
+    pub fn overrides(&self, fund: Option<&FundConfig>) -> HashMap<SecurityId, Symbol> {
+        self.ticker_overrides
+            .iter()
+            .chain(fund.into_iter().flat_map(|f| f.ticker_overrides.iter()))
+            .filter_map(|(k, v)| Some((parse_override_key(k).ok()?, v.clone())))
+            .collect()
+    }
+
+    pub fn credentials(&self) -> Credentials {
+        self.credentials_with(&|k| std::env::var(k).ok())
+    }
+
+    fn credentials_with(&self, get_env: &dyn Fn(&str) -> Option<String>) -> Credentials {
+        Credentials {
+            openfigi_key: self.api.openfigi_key.resolve("OPENFIGI_API_KEY", get_env),
+            sec_user_agent: self.api.sec_user_agent.resolve("FONDKOLL_SEC_UA", get_env),
+            eodhd_key: self.api.eodhd_key.resolve("EODHD_API_KEY", get_env),
+        }
+    }
+}
+
+/// Override keys are ISIN, CUSIP, SEDOL or FIGI identifiers.
+fn parse_override_key(key: &str) -> Result<SecurityId> {
+    match SecurityId::detect(key) {
+        Some(SecurityId::Symbol(_)) | None => Err(DataError::Config(format!(
+            "ticker override key `{key}` is not an ISIN, CUSIP, SEDOL or FIGI"
+        ))),
+        Some(id) => Ok(id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = include_str!("../../../config/fondkoll.example.toml");
+
+    #[test]
+    fn example_config_parses() {
+        let cfg = Config::from_toml(EXAMPLE).unwrap();
+        assert_eq!(cfg.base_currency, Currency::SEK);
+        assert!(!cfg.funds.is_empty());
+        let ap7 = cfg.fund(&"SE0003299999".parse().unwrap()).unwrap();
+        let spec = ap7.spec(cfg.base_currency);
+        assert_eq!(spec.nav_currency, Currency::SEK);
+        assert_eq!(spec.valuation.to_string(), "16:00 Europe/Stockholm");
+        assert_eq!(cfg.holdings_order(ap7)[0], "fi_se");
+    }
+
+    #[test]
+    fn defaults_and_overrides() {
+        let cfg = Config::from_toml(
+            r#"
+            base_currency = "EUR"
+            [ticker_overrides]
+            "TW0002330008" = "2330.TW"
+            [[fund]]
+            isin = "LU0099574567"
+            name = "Fidelity Global Technology"
+            nav_currency = "EUR"
+            valuation_point = "close 23:00 Europe/Luxembourg"
+            nav = ["avanza"]
+            source_keys = { avanza = "12345" }
+            [fund.ticker_overrides]
+            "TW0002330008" = "TSM"
+            "US0378331005" = "AAPL"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.refresh_seconds, 60);
+        let f = &cfg.funds[0];
+        assert_eq!(cfg.holdings_order(f), ["fi_se", "manual", "proxy"]);
+        assert_eq!(cfg.nav_order(f), ["avanza"]);
+        assert_eq!(f.query().key_for("avanza"), Some("12345"));
+        assert!(matches!(
+            f.spec(cfg.base_currency).valuation,
+            ValuationPoint::MarketCloses { .. }
+        ));
+
+        let tsmc = SecurityId::detect("TW0002330008").unwrap();
+        assert_eq!(cfg.overrides(None)[&tsmc].as_str(), "2330.TW");
+        let o = cfg.overrides(Some(f));
+        assert_eq!(o[&tsmc].as_str(), "TSM"); // fund-level wins
+        assert_eq!(o.len(), 2);
+    }
+
+    #[test]
+    fn rejects_bad_config() {
+        for bad in [
+            "base_currency = \"kronor\"",
+            "[[fund]]\nisin = \"SE0000000001\"\nname = \"x\"", // check digit
+            "[[fund]]\nisin = \"SE0003299999\"\nname = \"a\"\n[[fund]]\nisin = \"SE0003299999\"\nname = \"b\"",
+            "[[fund]]\nisin = \"SE0003299999\"\nname = \" \"",
+            "[[fund]]\nisin = \"SE0003299999\"\nname = \"a\"\nvaluation_point = \"4pm\"",
+            "[ticker_overrides]\n\"ES=F\" = \"ES=F\"",
+            "refresh_seconds = 1",
+            "base_currencyy = \"SEK\"",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn credentials_prefer_environment_and_hide_values() {
+        let cfg = Config::from_toml(
+            r#"
+            [api]
+            openfigi_key = { value = "from-file" }
+            sec_user_agent = { env = "MY_SEC_UA", value = "file ua" }
+            "#,
+        )
+        .unwrap();
+        let env = |k: &str| match k {
+            "OPENFIGI_API_KEY" => Some("from-env".to_owned()),
+            "EODHD_API_KEY" => Some("  ".to_owned()),
+            _ => None,
+        };
+        let c = cfg.credentials_with(&env);
+        assert_eq!(c.openfigi_key.as_ref().unwrap().expose(), "from-env");
+        assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
+        assert!(c.eodhd_key.is_none()); // blank counts as unset
+        assert!(!format!("{c:?}").contains("from-env"));
+    }
+
+    #[test]
+    fn load_reports_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fondkoll.toml");
+        std::fs::write(&p, "refresh_seconds = 5").unwrap();
+        let err = Config::load(&p).unwrap_err().to_string();
+        assert!(err.contains("fondkoll.toml"), "{err}");
+        std::fs::write(&p, "refresh_seconds = 30").unwrap();
+        let cfg = Config::load(&p).unwrap();
+        assert_eq!(cfg.path.as_deref(), Some(p.as_path()));
+        assert_eq!(Config::locate(Some(&p)), Some(p.clone()));
+        assert_eq!(cfg.database_path().file_name().unwrap(), "fondkoll.sqlite");
+    }
+}

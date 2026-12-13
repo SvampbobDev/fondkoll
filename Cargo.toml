@@ -5,10 +5,12 @@ members = ["crates/core", "crates/data", "crates/engine", "crates/app"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 publish = false
 
 [workspace.dependencies]
+dirs = "7.0.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 fondkoll-core = { path = "crates/core" }
 fondkoll-data = { path = "crates/data" }
 fondkoll-engine = { path = "crates/engine" }

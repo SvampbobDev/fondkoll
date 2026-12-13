@@ -72,10 +72,43 @@ pub trait NavSource: Send + Sync {
 pub trait MarketCalendar: Send + Sync {
     /// Regular sessions on a local exchange date (empty on holidays and
     /// weekends; two sessions for markets with a lunch break).
+    /// Overnight sessions (futures, FX) belong to the date they close on.
     fn sessions(&self, mic: &str, date: NaiveDate) -> Vec<Session>;
 
-    fn is_open(&self, mic: &str, t: DateTime<Utc>) -> bool;
+    fn is_open(&self, mic: &str, t: DateTime<Utc>) -> bool {
+        sessions_around(self, mic, t, -1, 1).any(|s| s.open <= t && t < s.close)
+    }
 
-    /// The next session open strictly after `t`.
-    fn next_open(&self, mic: &str, t: DateTime<Utc>) -> Option<DateTime<Utc>>;
+    /// The next session open strictly after `t` (searches 3 weeks ahead).
+    fn next_open(&self, mic: &str, t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        sessions_around(self, mic, t, -1, 21)
+            .map(|s| s.open)
+            .filter(|o| *o > t)
+            .min()
+    }
+
+    /// The latest session close at or before `t` (searches 3 weeks back).
+    fn last_close(&self, mic: &str, t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        sessions_around(self, mic, t, -21, 1)
+            .map(|s| s.close)
+            .filter(|c| *c <= t)
+            .max()
+    }
+}
+
+/// Sessions on local dates `t.date + from ..= t.date + to` (UTC date; the
+/// ±1 day margin covers every time zone).
+fn sessions_around<C: MarketCalendar + ?Sized>(
+    cal: &C,
+    mic: &str,
+    t: DateTime<Utc>,
+    from: i64,
+    to: i64,
+) -> impl Iterator<Item = Session> {
+    let day = t.date_naive();
+    (from..=to)
+        .filter_map(move |o| day.checked_add_signed(chrono::TimeDelta::days(o)))
+        .flat_map(|d| cal.sessions(mic, d))
+        .collect::<Vec<_>>()
+        .into_iter()
 }

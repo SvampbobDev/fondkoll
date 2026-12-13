@@ -119,6 +119,21 @@ impl Interval {
         })
     }
 
+    /// Short name as used by Yahoo and in the database: `1m`, `5m`, `15m`, `1h`, `1d`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Interval::M1 => "1m",
+            Interval::M5 => "5m",
+            Interval::M15 => "15m",
+            Interval::H1 => "1h",
+            Interval::D1 => "1d",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Interval> {
+        Interval::LADDER.into_iter().find(|i| i.as_str() == s)
+    }
+
     /// Finest to coarsest, for backfill fallbacks.
     pub const LADDER: [Interval; 5] = [Interval::M1, Interval::M5, Interval::M15, Interval::H1, Interval::D1];
 }

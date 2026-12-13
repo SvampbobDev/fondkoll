@@ -1,0 +1,438 @@
+# Exchange calendars for Fondkoll.
+#
+# One table per market, keyed by ISO 10383 MIC. Fields:
+#   tz                IANA time zone (defaults to the exchange table's)
+#   sessions          regular sessions in local time, "HH:MM-HH:MM"; two entries
+#                     for a lunch break. If open >= close the session opens on the
+#                     previous calendar day (overnight futures and FX).
+#   weekend           non-trading weekdays, default ["sat", "sun"]
+#   holidays          rules, see crates/data/src/calendar/rules.rs:
+#                       "12-25", "2026-02-17", "easter-2", "orthodox_easter+1",
+#                       "3 mon jan", "last mon may", "fri>=06-19", "4 thu nov +1",
+#                       plus "observed=nearest|sunday|next" for weekend shifts
+#   early_close       { rule = "HH:MM" } early closes (skipped on non-trading days)
+#   holidays_through  last year the explicit dates cover (lunar-calendar markets)
+#   holidays_complete false when the list is known to be partial
+#   same_as           copy another market and override fields
+#
+# Rule-based markets are valid for any year. Explicit dates for lunar-calendar
+# markets are best effort: check the exchange's own notice. Where holiday data
+# is incomplete, Fondkoll also looks at whether prices are actually updating.
+#
+# Put a `markets.toml` next to your `fondkoll.toml` to add markets or replace
+# any table below.
+
+# ---------------------------------------------------------------- Americas
+
+[XNYS]
+name = "New York Stock Exchange"
+sessions = ["09:30-16:00"]
+holidays = [
+    "01-01 observed=sunday",   # NYSE does not close the Friday before a Saturday New Year
+    "3 mon jan",               # Martin Luther King Jr. Day
+    "3 mon feb",               # Washington's Birthday
+    "easter-2",                # Good Friday
+    "last mon may",            # Memorial Day
+    "06-19 observed=nearest",  # Juneteenth
+    "07-04 observed=nearest",
+    "1 mon sep",               # Labor Day
+    "4 thu nov",               # Thanksgiving
+    "12-25 observed=nearest",
+]
+early_close = { "07-03" = "13:00", "4 thu nov +1" = "13:00", "12-24" = "13:00" }
+
+[XNAS]
+same_as = "XNYS"
+name = "Nasdaq"
+
+[ARCX]
+same_as = "XNYS"
+name = "NYSE Arca"
+
+[XASE]
+same_as = "XNYS"
+name = "NYSE American"
+
+[BATS]
+same_as = "XNYS"
+name = "Cboe BZX"
+
+[XTSE]
+name = "Toronto Stock Exchange"
+sessions = ["09:30-16:00"]
+holidays = [
+    "01-01 observed=next",
+    "3 mon feb",               # Family Day
+    "easter-2",
+    "mon>=05-18",              # Victoria Day
+    "07-01 observed=next",     # Canada Day
+    "1 mon aug",               # Civic Holiday
+    "1 mon sep",               # Labour Day
+    "2 mon oct",               # Thanksgiving
+    "12-25 observed=next",
+    "12-26 observed=next",
+]
+early_close = { "12-24" = "13:00" }
+
+[XMEX]
+name = "Bolsa Mexicana de Valores"
+sessions = ["08:30-15:00"]
+holidays = [
+    "01-01", "1 mon feb", "3 mon mar", "easter-3", "easter-2", "05-01",
+    "09-16", "11-02", "3 mon nov", "12-12", "12-25",
+]
+
+[XBSP]
+name = "B3 São Paulo"
+sessions = ["10:00-17:55"]
+holidays = [
+    "01-01", "easter-48", "easter-47",  # Carnival
+    "easter-2", "04-21", "05-01",
+    "easter+60",                        # Corpus Christi
+    "09-07", "10-12", "11-02", "11-15", "11-20", "12-24", "12-25", "12-31",
+]
+
+# ---------------------------------------------------------------- Nordics
+
+[XSTO]
+name = "Nasdaq Stockholm"
+sessions = ["09:00-17:30"]
+holidays = [
+    "01-01", "01-06", "easter-2", "easter+1", "05-01",
+    "easter+39",    # Ascension Day
+    "06-06",        # National Day
+    "fri>=06-19",   # Midsummer Eve
+    "12-24", "12-25", "12-26", "12-31",
+]
+
+[XSTO.early_close]
+"01-05" = "13:00"  # day before Epiphany
+"easter-3" = "13:00"  # Maundy Thursday
+"04-30" = "13:00"  # Walpurgis Night
+"easter+38" = "13:00"  # day before Ascension
+"fri>=10-30" = "13:00"  # day before All Saints' Day
+
+[XHEL]
+name = "Nasdaq Helsinki"
+sessions = ["10:00-18:30"]
+holidays = [
+    "01-01", "01-06", "easter-2", "easter+1", "05-01", "easter+39",
+    "fri>=06-19", "12-06", "12-24", "12-25", "12-26", "12-31",
+]
+
+[XCSE]
+name = "Nasdaq Copenhagen"
+sessions = ["09:00-17:00"]
+holidays = [
+    "01-01", "easter-3", "easter-2", "easter+1",
+    "easter+39", "easter+40",   # Ascension Day and the day after
+    "easter+50",                # Whit Monday
+    "06-05", "12-24", "12-25", "12-26", "12-31",
+]
+
+[XOSL]
+name = "Oslo Børs"
+sessions = ["09:00-16:20"]
+holidays = [
+    "01-01", "easter-3", "easter-2", "easter+1", "05-01", "05-17",
+    "easter+39", "easter+50", "12-24", "12-25", "12-26", "12-31",
+]
+
+[XICE]
+name = "Nasdaq Iceland"
+sessions = ["09:30-15:30"]
+holidays = [
+    "01-01", "easter-3", "easter-2", "easter+1", "thu>=04-19", "05-01",
+    "easter+39", "easter+50", "06-17", "1 mon aug", "12-24", "12-25", "12-26", "12-31",
+]
+
+# ---------------------------------------------------------------- Europe
+
+[XLON]
+name = "London Stock Exchange"
+sessions = ["08:00-16:30"]
+holidays = [
+    "01-01 observed=next", "easter-2", "easter+1",
+    "1 mon may", "last mon may", "last mon aug",
+    "12-25 observed=next", "12-26 observed=next",
+]
+early_close = { "12-24" = "12:30", "12-31" = "12:30" }
+
+[XETR]
+name = "Xetra"
+sessions = ["09:00-17:30"]
+holidays = ["01-01", "easter-2", "easter+1", "05-01", "12-24", "12-25", "12-26", "12-31"]
+
+[XFRA]
+same_as = "XETR"
+name = "Börse Frankfurt"
+sessions = ["08:00-22:00"]
+
+[XPAR]
+name = "Euronext Paris"
+sessions = ["09:00-17:30"]
+holidays = ["01-01", "easter-2", "easter+1", "05-01", "12-25", "12-26"]
+early_close = { "12-24" = "14:05", "12-31" = "14:05" }
+
+[XAMS]
+same_as = "XPAR"
+name = "Euronext Amsterdam"
+
+[XBRU]
+same_as = "XPAR"
+name = "Euronext Brussels"
+
+[XLIS]
+same_as = "XPAR"
+name = "Euronext Lisbon"
+
+[XDUB]
+same_as = "XPAR"
+name = "Euronext Dublin"
+sessions = ["08:00-16:30"]
+early_close = { "12-24" = "12:28", "12-31" = "12:28" }
+
+[XMIL]
+name = "Borsa Italiana"
+sessions = ["09:00-17:30"]
+holidays = ["01-01", "easter-2", "easter+1", "05-01", "08-15", "12-24", "12-25", "12-26", "12-31"]
+
+[XMAD]
+name = "Bolsa de Madrid"
+sessions = ["09:00-17:30"]
+holidays = ["01-01", "easter-2", "easter+1", "05-01", "12-25", "12-26"]
+early_close = { "12-24" = "14:00", "12-31" = "14:00" }
+holidays_complete = false
+
+[XSWX]
+name = "SIX Swiss Exchange"
+sessions = ["09:00-17:30"]
+holidays = [
+    "01-01", "01-02", "easter-2", "easter+1", "05-01", "easter+39", "easter+50",
+    "08-01", "12-24", "12-25", "12-26", "12-31",
+]
+
+[XWBO]
+name = "Wiener Börse"
+sessions = ["09:00-17:30"]
+holidays = ["01-01", "easter-2", "easter+1", "05-01", "easter+50", "12-24", "12-25", "12-26", "12-31"]
+holidays_complete = false
+
+[XWAR]
+name = "Warsaw Stock Exchange"
+sessions = ["09:00-17:00"]
+holidays = [
+    "01-01", "01-06", "easter-2", "easter+1", "05-01", "05-03", "easter+60",
+    "08-15", "11-01", "11-11", "12-24", "12-25", "12-26", "12-31",
+]
+
+[XATH]
+name = "Athens Stock Exchange"
+sessions = ["10:00-17:20"]
+holidays = [
+    "01-01", "01-06", "orthodox_easter-48", "03-25",
+    "orthodox_easter-2", "orthodox_easter+1", "05-01", "orthodox_easter+50",
+    "08-15", "10-28", "12-24", "12-25", "12-26",
+]
+
+[XTAE]
+name = "Tel Aviv Stock Exchange"
+sessions = ["10:00-17:25"]
+holidays_complete = false   # Jewish holidays are not listed
+
+[XSAU]
+name = "Saudi Exchange"
+sessions = ["10:00-15:00"]
+weekend = ["fri", "sat"]
+holidays = ["02-22", "09-23"]
+holidays_complete = false   # Eid holidays are not listed
+
+[XJSE]
+name = "Johannesburg Stock Exchange"
+sessions = ["09:00-17:00"]
+holidays = [
+    "01-01 observed=sunday", "03-21 observed=sunday", "easter-2", "easter+1",
+    "04-27 observed=sunday", "05-01 observed=sunday", "06-16 observed=sunday",
+    "08-09 observed=sunday", "09-24 observed=sunday", "12-16 observed=sunday",
+    "12-25 observed=sunday", "12-26 observed=sunday",
+]
+
+# ---------------------------------------------------------------- Asia-Pacific
+
+[XTKS]
+name = "Tokyo Stock Exchange"
+sessions = ["09:00-11:30", "12:30-15:30"]
+holidays = [
+    "01-01", "01-02", "01-03", "12-31",
+    "2 mon jan",                     # Coming of Age Day
+    "02-11 observed=sunday", "02-23 observed=sunday", "04-29 observed=sunday",
+    "05-03 observed=sunday", "05-04 observed=sunday", "05-05 observed=sunday",
+    "3 mon jul",                     # Marine Day
+    "08-11 observed=sunday",
+    "3 mon sep",                     # Respect for the Aged Day
+    "2 mon oct",                     # Sports Day
+    "11-03 observed=sunday", "11-23 observed=sunday",
+    # Equinoxes are set by astronomical observation each year.
+    "2026-03-20", "2026-09-22", "2026-09-23",
+    "2027-03-21 observed=sunday", "2027-09-23",
+]
+holidays_through = 2027
+
+[XHKG]
+name = "Hong Kong Stock Exchange"
+sessions = ["09:30-12:00", "13:00-16:00"]
+holidays = [
+    # 2026
+    "2026-01-01", "2026-02-17", "2026-02-18", "2026-02-19", "2026-04-03",
+    "2026-04-06", "2026-04-07", "2026-05-01", "2026-05-25", "2026-06-19",
+    "2026-07-01", "2026-10-01", "2026-10-19", "2026-12-25", "2026-12-28",
+    # 2027: Jan 1, Feb 8 and the half-days are confirmed by HKEX circular
+    # SEHK CT/077/26; the rest follow the Hong Kong general holiday list.
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-26", "2027-03-29",
+    "2027-04-05", "2027-05-13", "2027-06-09", "2027-07-01", "2027-09-16",
+    "2027-10-01", "2027-10-08", "2027-12-27",
+]
+holidays_through = 2027
+
+[XHKG.early_close]
+"2026-02-16" = "12:00"
+"12-24" = "12:00"
+"12-31" = "12:00"
+"2027-02-05" = "12:00"
+
+[XTAI]
+name = "Taiwan Stock Exchange"
+sessions = ["09:00-13:30"]
+holidays = [
+    # 2026
+    "2026-01-01", "2026-02-12", "2026-02-13", "2026-02-16", "2026-02-17",
+    "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-27", "2026-04-03",
+    "2026-04-06", "2026-05-01", "2026-06-19", "2026-09-25", "2026-09-28",
+    "2026-10-09", "2026-10-26", "2026-12-25",
+    # 2027, provisional until TWSE publishes its calendar
+    "2027-01-01", "2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05",
+    "2027-02-08", "2027-02-09", "2027-02-10", "2027-03-01", "2027-04-05",
+    "2027-04-06", "2027-06-09", "2027-09-15", "2027-09-28", "2027-10-11",
+    "2027-10-25", "2027-12-24",
+]
+holidays_through = 2026
+
+[ROCO]
+same_as = "XTAI"
+name = "Taipei Exchange"
+
+[XKRX]
+name = "Korea Exchange"
+sessions = ["09:00-15:30"]
+holidays = [
+    # 2026
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02",
+    "2026-05-01", "2026-05-05", "2026-05-25", "2026-06-03", "2026-07-17",
+    "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05", "2026-10-09",
+    "2026-12-25", "2026-12-31",
+    # 2027, provisional until KRX publishes its calendar
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-05",
+    "2027-05-13", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+    "2027-10-04", "2027-10-11", "2027-12-27", "2027-12-31",
+]
+holidays_through = 2026
+
+[XKOS]
+same_as = "XKRX"
+name = "KOSDAQ"
+
+[XSHG]
+name = "Shanghai Stock Exchange"
+sessions = ["09:30-11:30", "13:00-15:00"]
+holidays = [
+    # 2026
+    "2026-01-01", "2026-01-02", "2026-02-16", "2026-02-17", "2026-02-18",
+    "2026-02-19", "2026-02-20", "2026-02-23", "2026-04-06", "2026-05-01",
+    "2026-05-04", "2026-05-05", "2026-06-19", "2026-09-25", "2026-10-01",
+    "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07",
+]
+holidays_through = 2026
+
+[XSHE]
+same_as = "XSHG"
+name = "Shenzhen Stock Exchange"
+
+[XNSE]
+name = "National Stock Exchange of India"
+sessions = ["09:15-15:30"]
+holidays = ["01-26", "easter-2", "04-14", "05-01", "08-15", "10-02", "12-25"]
+holidays_complete = false   # Hindu and Islamic festival dates are not listed
+
+[XBOM]
+same_as = "XNSE"
+name = "BSE"
+
+[XASX]
+name = "ASX"
+sessions = ["10:00-16:00"]
+holidays = [
+    "01-01 observed=next", "01-26 observed=next", "easter-2", "easter+1", "04-25",
+    "2 mon jun",   # King's Birthday
+    "12-25 observed=next", "12-26 observed=next",
+]
+early_close = { "12-24" = "14:10", "12-31" = "14:10" }
+
+[XNZE]
+name = "NZX"
+sessions = ["10:00-16:45"]
+holidays = [
+    "01-01 observed=next", "01-02 observed=next", "02-06 observed=next",
+    "easter-2", "easter+1", "04-25 observed=next", "1 mon jun",
+    "2026-07-10", "2027-06-25",   # Matariki (set by law each year)
+    "4 mon oct", "12-25 observed=next", "12-26 observed=next",
+]
+holidays_through = 2027
+
+[XSES]
+name = "Singapore Exchange"
+sessions = ["09:00-17:00"]
+holidays = ["01-01 observed=sunday", "easter-2", "05-01 observed=sunday", "08-09 observed=sunday", "12-25 observed=sunday"]
+holidays_complete = false   # lunar, Islamic and Hindu holidays are not listed
+
+[XKLS]
+name = "Bursa Malaysia"
+sessions = ["09:00-12:30", "14:30-17:00"]
+holidays = ["01-01", "05-01", "08-31", "09-16", "12-25"]
+holidays_complete = false
+
+[XBKK]
+name = "Stock Exchange of Thailand"
+sessions = ["10:00-12:30", "14:30-16:30"]
+holidays = ["01-01", "04-06", "04-13", "04-14", "04-15", "05-01", "07-28", "08-12", "10-13", "10-23", "12-05", "12-10", "12-31"]
+holidays_complete = false
+
+[XIDX]
+name = "Indonesia Stock Exchange"
+sessions = ["09:00-12:00", "13:30-15:50"]
+holidays = ["01-01", "easter-2", "05-01", "06-01", "08-17", "12-25"]
+holidays_complete = false
+
+# ---------------------------------------------------------------- Futures and FX
+
+[XCME]
+name = "CME Globex equity index futures"
+tz = "America/Chicago"
+sessions = ["17:00-16:00"]   # opens 17:00 the evening before
+holidays = ["01-01 observed=nearest", "easter-2", "12-25 observed=nearest"]
+
+[XCME.early_close]
+"3 mon jan" = "12:00"
+"3 mon feb" = "12:00"
+"last mon may" = "12:00"
+"06-19" = "12:00"
+"07-04" = "12:00"
+"1 mon sep" = "12:00"
+"4 thu nov" = "12:00"
+"4 thu nov +1" = "12:15"
+"12-24" = "12:15"
+
+[FX]
+name = "Spot FX (24 hours, Monday to Friday)"
+tz = "America/New_York"
+sessions = ["17:00-17:00"]   # 17:00 New York the evening before to 17:00
+holidays = ["01-01", "12-25"]

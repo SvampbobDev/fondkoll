@@ -10,11 +10,17 @@ pub enum DataError {
     #[error("{url} returned HTTP {status}")]
     Status { url: String, status: u16 },
 
+    #[error("not found: {0}")]
+    NotFound(String),
+
     #[error("rate limited by {0}")]
     RateLimited(String),
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
 
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),

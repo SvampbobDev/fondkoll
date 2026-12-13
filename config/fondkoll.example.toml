@@ -1,0 +1,54 @@
+# Fondkoll configuration.
+#
+# Copy this file to `fondkoll.toml` (next to the program, or in
+# %APPDATA%\fondkoll\ on Windows) and edit it. The real file is in
+# .gitignore, so credentials in it stay local.
+
+# Currency results are shown in.
+base_currency = "SEK"
+
+# Database, downloads and caches. Default: %LOCALAPPDATA%\fondkoll on Windows.
+# data_dir = "D:/Data/fondkoll"
+
+# Folder with manual holdings files named <ISIN>.toml. Default: <data_dir>/holdings.
+# holdings_dir = "D:/Data/fondkoll/holdings"
+
+# Seconds between live updates while a relevant market is open (minimum 10).
+refresh_seconds = 60
+
+# Credentials are read from the named environment variable first, then from
+# `value`. All are optional.
+[api]
+openfigi_key = { env = "OPENFIGI_API_KEY" }    # raises OpenFIGI rate limits
+sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # SEC asks for "Name email@example.com"
+eodhd_key = { env = "EODHD_API_KEY" }          # optional paid NAV source
+
+# Source order used unless a fund says otherwise.
+[defaults]
+holdings = ["fi_se", "manual", "proxy"]
+nav = ["avanza", "yahoo", "manual"]
+
+# Identifier → Yahoo symbol, for all funds. Keys are ISIN, CUSIP, SEDOL or FIGI.
+[ticker_overrides]
+# "TW0002330008" = "2330.TW"
+
+[[fund]]
+isin = "SE0003299999"
+name = "AP7 Aktiefond"
+nav_currency = "SEK"
+# "HH:MM Zone" prices every holding at that instant;
+# "close HH:MM Zone" uses each market's last close before the cutoff.
+valuation_point = "16:00 Europe/Stockholm"
+hedged = false
+
+# [[fund]]
+# isin = "LU0099574567"
+# name = "Fidelity Global Technology A-Dis-EUR"
+# nav_currency = "EUR"
+# valuation_point = "close 23:00 Europe/Luxembourg"
+# holdings = ["manual", "proxy"]
+# nav = ["avanza", "yahoo:0P00000ABC.F"]
+# proxies = ["XLK", "EURUSD=X"]
+# source_keys = { fi_se = "SE0005993078" }   # when FI lists the fund under another ISIN
+# [fund.ticker_overrides]
+# "TW0002330008" = "TSM"                      # use the ADR for this fund
