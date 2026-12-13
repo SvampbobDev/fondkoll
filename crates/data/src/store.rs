@@ -77,6 +77,15 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (fund_isin, nav_date)
     ) WITHOUT ROWID;
     ",
+    // 2: reference prices per valuation instant, so restarts need no refetch
+    "
+    CREATE TABLE reference_prices (
+        ref_ts INTEGER NOT NULL,
+        symbol TEXT NOT NULL,
+        price  REAL,                      -- NULL: no price available
+        PRIMARY KEY (ref_ts, symbol)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// One point of a fund's intraday estimate series.
@@ -350,6 +359,40 @@ impl Store {
         .map_err(Into::into)
     }
 
+    // ------------------------------------------------------------ reference prices
+
+    /// Store reference prices for valuation instant `at` (`None`: not available).
+    pub fn put_reference_prices(&self, at: DateTime<Utc>, prices: &[(Symbol, Option<f64>)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR REPLACE INTO reference_prices (ref_ts, symbol, price) VALUES (?1, ?2, ?3)",
+            )?;
+            for (s, p) in prices {
+                stmt.execute(params![ts(at), s.as_str(), p])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn reference_prices(&self, at: DateTime<Utc>) -> Result<Vec<(Symbol, Option<f64>)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached("SELECT symbol, price FROM reference_prices WHERE ref_ts = ?1")?;
+        let rows = stmt.query_map(params![ts(at)], |r| {
+            Ok((Symbol::new(r.get::<_, String>(0)?), r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Drop reference prices for instants before `before`.
+    pub fn prune_reference_prices(&self, before: DateTime<Utc>) -> Result<usize> {
+        Ok(self
+            .conn()
+            .execute("DELETE FROM reference_prices WHERE ref_ts < ?1", params![ts(before)])?)
+    }
+
     // ------------------------------------------------------------ estimates
 
     pub fn put_intraday(&self, fund: &Isin, points: &[IntradayPoint]) -> Result<()> {
@@ -621,6 +664,25 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn reference_prices_round_trip() {
+        let s = Store::open_in_memory().unwrap();
+        let (a, b) = (t(1000), t(2000));
+        s.put_reference_prices(a, &[(Symbol::new("AAPL"), Some(190.5)), (Symbol::new("NOPE"), None)])
+            .unwrap();
+        s.put_reference_prices(b, &[(Symbol::new("AAPL"), Some(191.0))])
+            .unwrap();
+        let mut got = s.reference_prices(a).unwrap();
+        got.sort_by(|x, y| x.0.as_str().cmp(y.0.as_str()));
+        assert_eq!(
+            got,
+            vec![(Symbol::new("AAPL"), Some(190.5)), (Symbol::new("NOPE"), None)]
+        );
+        assert_eq!(s.prune_reference_prices(b).unwrap(), 2);
+        assert!(s.reference_prices(a).unwrap().is_empty());
+        assert_eq!(s.reference_prices(b).unwrap().len(), 1);
     }
 
     #[test]

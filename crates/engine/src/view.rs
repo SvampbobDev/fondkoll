@@ -1,0 +1,157 @@
+//! Read-only snapshots the engine publishes for the UI.
+//!
+//! Everything here is plain data, cheap to clone behind an `Arc`, and
+//! independent of egui so a server can serialise it later.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use fondkoll_core::{Bucket, Confidence, CountryCode, Currency, Isin, SignalStatus, SourceKind};
+use fondkoll_data::IntradayPoint;
+
+/// Everything the UI shows, replaced as a whole on every update.
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub funds: Vec<FundView>,
+    pub status: EngineStatus,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EngineStatus {
+    /// What the engine is doing right now, e.g. "Resolving symbols 120/1480".
+    pub activity: Option<String>,
+    pub last_update: Option<DateTime<Utc>>,
+    pub next_update: Option<DateTime<Utc>>,
+    /// Markets (MIC) among the funds' holdings that are open now.
+    pub open_markets: Vec<String>,
+    /// Recent problems, newest last.
+    pub errors: Vec<String>,
+    /// Where the config was read from, or why none was found.
+    pub config_note: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FundView {
+    pub isin: Isin,
+    pub name: String,
+    pub nav_currency: Currency,
+    pub base_currency: Currency,
+    pub hedged: bool,
+    pub holdings: Option<HoldingsInfo>,
+    /// Valuation point the estimate is measured from.
+    pub reference: Option<DateTime<Utc>>,
+    /// The next valuation point: the NAV the estimate is for.
+    pub next_valuation: Option<DateTime<Utc>>,
+    pub estimate: Option<EstimateView>,
+    /// The estimate since `reference`, oldest first.
+    pub series: Vec<IntradayPoint>,
+    /// Why there is no estimate, or a problem with the last update.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HoldingsInfo {
+    pub source_id: String,
+    pub source_kind: SourceKind,
+    pub as_of: NaiveDate,
+    pub count: usize,
+    /// Sum of disclosed weights (1.0 = fully disclosed).
+    pub disclosed_weight: f64,
+    /// Weight of holdings mapped to a tradable symbol.
+    pub resolved_weight: f64,
+    /// Holdings still waiting for symbol lookup.
+    pub unresolved_pending: usize,
+}
+
+impl HoldingsInfo {
+    pub fn source_kind_label(&self) -> &'static str {
+        match self.source_kind {
+            SourceKind::Regulatory => "regulatory filing",
+            SourceKind::Issuer => "issuer file",
+            SourceKind::Aggregator => "aggregator",
+            SourceKind::Manual => "manual file",
+            SourceKind::Proxy => "proxy model",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EstimateView {
+    pub at: DateTime<Utc>,
+    /// Return since the reference in the NAV currency.
+    pub nav_return: f64,
+    /// The same in the base currency.
+    pub base_return: f64,
+    /// Return with all FX moves removed.
+    pub local_return: f64,
+    /// `base_return - local_return`.
+    pub fx_contribution: f64,
+    /// NAV currency against the base currency.
+    pub nav_to_base_fx: f64,
+    /// Weight priced live (or known cash).
+    pub coverage: f64,
+    pub confidence: Confidence,
+    /// Largest contributions by absolute size.
+    pub contributors: Vec<ContributorView>,
+    pub by_status: Vec<(SignalStatus, Bucket)>,
+    pub by_region: Vec<(Region, Bucket)>,
+    pub by_currency: Vec<(Option<Currency>, Bucket)>,
+    pub missing_fx: Vec<Currency>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContributorView {
+    pub name: String,
+    pub symbol: Option<String>,
+    pub weight: f64,
+    pub status: SignalStatus,
+    pub price_return: f64,
+    pub fx_return: f64,
+    pub contribution: f64,
+}
+
+/// Coarse regions for the breakdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Region {
+    Sweden,
+    Nordics,
+    Europe,
+    NorthAmerica,
+    Japan,
+    AsiaPacific,
+    Emerging,
+    Unknown,
+}
+
+impl Region {
+    pub fn label(self) -> &'static str {
+        match self {
+            Region::Sweden => "Sweden",
+            Region::Nordics => "Nordics ex Sweden",
+            Region::Europe => "Europe",
+            Region::NorthAmerica => "North America",
+            Region::Japan => "Japan",
+            Region::AsiaPacific => "Asia-Pacific",
+            Region::Emerging => "Emerging markets",
+            Region::Unknown => "Unknown",
+        }
+    }
+
+    pub fn of(country: Option<CountryCode>) -> Region {
+        let Some(c) = country else {
+            return Region::Unknown;
+        };
+        match c.as_str() {
+            "SE" => Region::Sweden,
+            "NO" | "DK" | "FI" | "IS" => Region::Nordics,
+            "US" | "CA" => Region::NorthAmerica,
+            "JP" => Region::Japan,
+            "AU" | "NZ" | "HK" | "SG" => Region::AsiaPacific,
+            "GB" | "IE" | "DE" | "FR" | "NL" | "BE" | "LU" | "CH" | "AT" | "IT" | "ES" | "PT" | "GR" | "PL" | "CZ"
+            | "HU" | "JE" | "GG" | "IM" | "FO" | "LI" | "MC" | "MT" | "CY" | "EE" | "LV" | "LT" | "SI" | "SK" => {
+                Region::Europe
+            }
+            // Offshore incorporation (Cayman, Bermuda, …) is mostly Chinese/HK
+            // companies or US-listed groups; count it as emerging.
+            _ => Region::Emerging,
+        }
+    }
+}

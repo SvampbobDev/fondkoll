@@ -12,7 +12,15 @@ path = "src/main.rs"
 
 [dependencies]
 fondkoll-core.workspace = true
+fondkoll-data.workspace = true
 fondkoll-engine.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+eframe.workspace = true
+egui_plot.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

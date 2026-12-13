@@ -41,6 +41,27 @@ pub trait QuoteSource: Send + Sync {
     /// Price history at the requested resolution. The source may return a
     /// coarser interval when the fine one is not available for the range.
     async fn history(&self, symbol: &Symbol, range: TimeRange, interval: Interval) -> Result<PriceHistory>;
+
+    /// Recent bars for many symbols (the last `days` days up to now). Sources
+    /// with a batch endpoint override this; the default asks one symbol at a
+    /// time. Symbols without data are left out; the interval may be coarser
+    /// than requested.
+    async fn recent(&self, symbols: &[Symbol], days: u32, interval: Interval) -> Result<Vec<PriceHistory>> {
+        let end = chrono::Utc::now();
+        let range = TimeRange {
+            start: end - chrono::TimeDelta::days(i64::from(days.max(1))),
+            end,
+        };
+        let mut out = Vec::with_capacity(symbols.len());
+        for s in symbols {
+            match self.history(s, range, interval).await {
+                Ok(h) => out.push(h),
+                Err(crate::error::DataError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// FX rates.

@@ -4,3 +4,4 @@
 *.sqlite-shm
 /fondkoll.toml
 .env
+/.data/

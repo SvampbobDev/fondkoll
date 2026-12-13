@@ -5,10 +5,13 @@ members = ["crates/core", "crates/data", "crates/engine", "crates/app"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+egui_plot = "0.39.0"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 dirs = "7.0.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 fondkoll-core = { path = "crates/core" }

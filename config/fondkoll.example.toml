@@ -39,6 +39,8 @@ nav_currency = "SEK"
 # "HH:MM Zone" prices every holding at that instant;
 # "close HH:MM Zone" uses each market's last close before the cutoff.
 valuation_point = "16:00 Europe/Stockholm"
+# Exchange whose trading days are valuation days (default: from the time zone).
+# calendar = "XSTO"
 hedged = false
 
 # [[fund]]

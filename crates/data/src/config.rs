@@ -122,6 +122,10 @@ pub struct FundConfig {
     pub hedged: bool,
     /// See [`ValuationPoint`]; default `"16:00 Europe/Stockholm"`.
     pub valuation_point: Option<ValuationPoint>,
+    /// Exchange (MIC) whose trading days are the fund's valuation days.
+    /// Default: the exchange in the valuation point's time zone, e.g. XSTO
+    /// for Europe/Stockholm; plain weekdays if there is none.
+    pub calendar: Option<String>,
     /// Overrides `[defaults] holdings` for this fund.
     pub holdings: Option<Vec<String>>,
     /// Overrides `[defaults] nav`; `"yahoo:0P0000XXXX.ST"` pins a symbol.

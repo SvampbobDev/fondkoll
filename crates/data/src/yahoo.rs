@@ -41,6 +41,7 @@ pub fn normalise_currency(code: &str) -> Option<(Currency, f64)> {
         "GBp" | "GBX" => Some((Currency::GBP, 0.01)),
         "ZAc" | "ZAC" => Some(("ZAR".parse().ok()?, 0.01)),
         "ILA" => Some(("ILS".parse().ok()?, 0.01)),
+        "KWF" => Some(("KWD".parse().ok()?, 0.001)),
         other => other.parse().ok().map(|c| (c, 1.0)),
     }
 }
@@ -202,34 +203,50 @@ impl YahooSource {
         }
     }
 
-    async fn spark(&self, symbols: &[Symbol]) -> Result<Vec<Quote>> {
+    /// Spark requests in batches of [`SPARK_BATCH`]; one result per known symbol.
+    async fn spark(&self, symbols: &[Symbol], range: &str, interval: Interval) -> Result<Vec<(Symbol, ChartResult)>> {
         let url = format!("{}/v7/finance/spark", self.base_url);
         let mut out = Vec::with_capacity(symbols.len());
         for chunk in symbols.chunks(SPARK_BATCH) {
             let list = chunk.iter().map(Symbol::as_str).collect::<Vec<_>>().join(",");
-            let env: SparkEnvelope = send_with_retry(
+            let sent = send_with_retry(
                 || {
-                    self.http
-                        .get(&url)
-                        .query(&[("symbols", list.as_str()), ("range", "1d"), ("interval", "1d")])
+                    self.http.get(&url).query(&[
+                        ("symbols", list.as_str()),
+                        ("range", range),
+                        ("interval", interval.as_str()),
+                    ])
                 },
                 Retry::default(),
                 Some(&self.limiter),
             )
-            .await?
-            .json()
-            .await?;
+            .await;
+            let env: SparkEnvelope = match sent {
+                Ok(resp) => resp.json().await?,
+                // A batch where no symbol is known is a 404 rather than an
+                // empty result.
+                Err(DataError::Status { status: 404, .. }) => {
+                    tracing::debug!(symbols = %list, "no known symbols in batch");
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             for item in env.spark.result.unwrap_or_default() {
-                if let Some(q) = item
-                    .response
-                    .first()
-                    .and_then(|r| r.quote(Symbol::new(item.symbol.clone())))
-                {
-                    out.push(q);
+                if let Some(r) = item.response.into_iter().next() {
+                    out.push((Symbol::new(item.symbol), r));
                 }
             }
         }
         Ok(out)
+    }
+
+    async fn latest_quotes(&self, symbols: &[Symbol]) -> Result<Vec<Quote>> {
+        Ok(self
+            .spark(symbols, "1d", Interval::D1)
+            .await?
+            .into_iter()
+            .filter_map(|(s, r)| r.quote(s))
+            .collect())
     }
 
     /// One chart request. `Ok(None)` when Yahoo rejects the range for this
@@ -305,7 +322,32 @@ impl QuoteSource for YahooSource {
     }
 
     async fn latest(&self, symbols: &[Symbol]) -> Result<Vec<Quote>> {
-        self.spark(symbols).await
+        self.latest_quotes(symbols).await
+    }
+
+    /// One spark request per 20 symbols. 1-minute bars are not offered for
+    /// batches; finer requests are served as 5-minute bars.
+    async fn recent(&self, symbols: &[Symbol], days: u32, interval: Interval) -> Result<Vec<PriceHistory>> {
+        let range = match days {
+            0..=1 => "1d",
+            2..=5 => "5d",
+            6..=31 => "1mo",
+            32..=93 => "3mo",
+            _ => "1y",
+        };
+        let start = Utc::now() - TimeDelta::days(i64::from(days.max(1)));
+        let interval = usable_interval(interval.max(Interval::M5), start, Utc::now());
+        Ok(self
+            .spark(symbols, range, interval)
+            .await?
+            .into_iter()
+            .map(|(symbol, r)| PriceHistory {
+                symbol,
+                currency: r.currency().0,
+                interval,
+                bars: r.bars(),
+            })
+            .collect())
     }
 
     async fn history(&self, symbol: &Symbol, range: TimeRange, interval: Interval) -> Result<PriceHistory> {
@@ -343,7 +385,7 @@ impl FxSource for YahooSource {
             }
         }
         let symbols: Vec<Symbol> = wanted.iter().map(|(_, _, s)| s.clone()).collect();
-        for q in self.spark(&symbols).await? {
+        for q in self.latest_quotes(&symbols).await? {
             if let Some((base, quote, _)) = wanted.iter().find(|(_, _, s)| *s == q.symbol) {
                 out.push(FxQuote {
                     base: *base,
@@ -391,6 +433,7 @@ mod tests {
         assert_eq!(normalise_currency("GBp"), Some((Currency::GBP, 0.01)));
         assert_eq!(normalise_currency("SEK"), Some((Currency::SEK, 1.0)));
         assert_eq!(normalise_currency("ZAc").unwrap().0.as_str(), "ZAR");
+        assert_eq!(normalise_currency("KWF"), Some(("KWD".parse().unwrap(), 0.001)));
         assert!(normalise_currency("??").is_none());
         assert_eq!(fx_symbol(Currency::EUR, Currency::SEK).as_str(), "EURSEK=X");
 
@@ -438,6 +481,32 @@ mod tests {
         assert_eq!(vod.time, ts(1_797_007_487));
         let volvo = quotes.iter().find(|q| q.symbol.as_str() == "VOLV-B.ST").unwrap();
         assert_relative_eq!(volvo.price, 341.1);
+    }
+
+    #[tokio::test]
+    async fn recent_uses_spark_bars() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v7/finance/spark"))
+            .and(query_param("range", "5d"))
+            .and(query_param("interval", "5m"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(fixture("yahoo_spark.json")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let y = source(&server);
+        let symbols = ["VOD.L", "NOPE.XX"].map(Symbol::new);
+        // 1-minute bars are not offered over spark; 5m is the finest used.
+        let out = y.recent(&symbols, 3, Interval::M1).await.unwrap();
+        let vod = out.iter().find(|h| h.symbol.as_str() == "VOD.L").unwrap();
+        assert_eq!(vod.interval, Interval::M5);
+        assert_eq!(vod.currency, Some(Currency::GBP));
+        assert!(!vod.bars.is_empty());
+        assert!(
+            vod.bars.iter().all(|b| b.close > 0.5 && b.close < 2.0),
+            "pence converted to pounds"
+        );
+        assert!(vod.bars.windows(2).all(|w| w[0].ts < w[1].ts));
     }
 
     #[tokio::test]
