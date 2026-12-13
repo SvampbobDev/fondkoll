@@ -152,6 +152,7 @@ pub fn parse_fund_xml<R: std::io::BufRead>(input: R, header_only: bool) -> Resul
                 Some("FinansielltInstrument") => cur = Some(FiInstrument::default()),
                 _ => {}
             },
+            XmlEvent::Attr(..) => {}
             XmlEvent::Close(p) => {
                 if p.last().map(String::as_str) == Some("FinansielltInstrument")
                     && let Some(i) = cur.take()
@@ -288,6 +289,7 @@ impl FiFundReport {
             source: SourceKind::Regulatory,
             source_id: SOURCE_ID.to_owned(),
             holdings,
+            country_weights: Vec::new(),
         })
     }
 }

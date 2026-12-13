@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use fondkoll_core::{Currency, FundSpec, Isin, SecurityId, Symbol, ValuationPoint};
+use fondkoll_core::{CountryCode, Currency, FundSpec, Isin, SecurityId, Symbol, ValuationPoint};
 use serde::Deserialize;
 
 use crate::error::{DataError, Result};
@@ -25,6 +25,10 @@ pub const CONFIG_ENV: &str = "FONDKOLL_CONFIG";
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(value: String) -> Self {
+        Secret(value)
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -95,11 +99,13 @@ pub struct Defaults {
 }
 
 fn default_holdings() -> Vec<String> {
-    ["fi_se", "manual", "proxy"].map(String::from).to_vec()
+    ["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"]
+        .map(String::from)
+        .to_vec()
 }
 
 fn default_nav() -> Vec<String> {
-    ["avanza", "yahoo", "manual"].map(String::from).to_vec()
+    ["avanza", "yahoo", "manual", "eodhd"].map(String::from).to_vec()
 }
 
 impl Default for Defaults {
@@ -161,6 +167,7 @@ impl FundConfig {
             isin: Some(self.isin),
             name: Some(self.name.clone()),
             source_keys: self.source_keys.clone(),
+            nav_currency: self.nav_currency,
         }
     }
 }
@@ -174,6 +181,17 @@ pub struct Config {
     pub data_dir: Option<PathBuf>,
     /// Folder with manual holdings files (`<ISIN>.toml`). Default: `<data_dir>/holdings`.
     pub holdings_dir: Option<PathBuf>,
+    /// Folder with manual NAV files (`<ISIN>.csv`). Default: `<data_dir>/navs`.
+    pub navs_dir: Option<PathBuf>,
+    /// Proxy symbols per country (ISO code), tried in order, replacing the
+    /// bundled defaults for that country. Used for holdings whose market is
+    /// closed and for the undisclosed part of a fund.
+    #[serde(default)]
+    pub country_proxies: BTreeMap<String, Vec<Symbol>>,
+    /// Share ISIN → alternative listing (ADR/GDR) symbol, added to or
+    /// replacing the bundled table. Used while the home market is closed.
+    #[serde(default)]
+    pub alt_listings: BTreeMap<String, Symbol>,
     /// Seconds between live updates while a relevant market is open.
     #[serde(default = "default_refresh")]
     pub refresh_seconds: u64,
@@ -189,6 +207,30 @@ pub struct Config {
     /// Where the file was read from (set by [`Config::load`]).
     #[serde(skip)]
     pub path: Option<PathBuf>,
+}
+
+const BUNDLED_PROXIES: &str = include_str!("../../../config/proxies.toml");
+const BUNDLED_ALT_LISTINGS: &str = include_str!("../../../config/alt_listings.toml");
+
+/// Key in `country_proxies` for holdings with an unknown country.
+pub const DEFAULT_PROXY_KEY: &str = "default";
+
+/// Proxy symbols per country, most preferred first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CountryProxies {
+    pub by_country: HashMap<CountryCode, Vec<Symbol>>,
+    pub default: Vec<Symbol>,
+}
+
+impl CountryProxies {
+    pub fn for_country(&self, c: Option<CountryCode>) -> &[Symbol] {
+        c.and_then(|c| self.by_country.get(&c)).unwrap_or(&self.default)
+    }
+
+    /// Every symbol in the table.
+    pub fn all_symbols(&self) -> impl Iterator<Item = &Symbol> {
+        self.by_country.values().flatten().chain(&self.default)
+    }
 }
 
 fn default_base() -> Currency {
@@ -252,6 +294,18 @@ impl Config {
         for key in self.ticker_overrides.keys() {
             parse_override_key(key)?;
         }
+        for key in self.country_proxies.keys() {
+            if key != DEFAULT_PROXY_KEY && key.parse::<CountryCode>().is_err() {
+                return Err(DataError::Config(format!(
+                    "country_proxies: '{key}' is not an ISO country code or 'default'"
+                )));
+            }
+        }
+        for key in self.alt_listings.keys() {
+            if key.parse::<Isin>().is_err() {
+                return Err(DataError::Config(format!("alt_listings: '{key}' is not an ISIN")));
+            }
+        }
         if self.refresh_seconds < 10 {
             return Err(DataError::Config("refresh_seconds must be at least 10".into()));
         }
@@ -270,6 +324,44 @@ impl Config {
         self.holdings_dir
             .clone()
             .unwrap_or_else(|| self.data_dir().join("holdings"))
+    }
+
+    /// Country proxies: the bundled table with this config's entries
+    /// replacing whole countries. Unknown countries use [`DEFAULT_PROXY_KEY`].
+    pub fn country_proxies(&self) -> CountryProxies {
+        #[derive(Deserialize)]
+        struct File {
+            country: BTreeMap<String, Vec<Symbol>>,
+        }
+        let bundled: File = toml::from_str(BUNDLED_PROXIES).expect("bundled proxies.toml is valid");
+        let mut out = CountryProxies::default();
+        for (key, symbols) in bundled.country.into_iter().chain(self.country_proxies.clone()) {
+            if key == DEFAULT_PROXY_KEY {
+                out.default = symbols;
+            } else if let Ok(c) = key.parse::<CountryCode>() {
+                out.by_country.insert(c, symbols);
+            }
+        }
+        out
+    }
+
+    /// Alternative listings: the bundled table with the user's entries on top.
+    pub fn alt_listings(&self) -> HashMap<Isin, Symbol> {
+        #[derive(Deserialize)]
+        struct File {
+            listing: BTreeMap<String, Symbol>,
+        }
+        let bundled: File = toml::from_str(BUNDLED_ALT_LISTINGS).expect("bundled alt_listings.toml is valid");
+        bundled
+            .listing
+            .into_iter()
+            .chain(self.alt_listings.clone())
+            .filter_map(|(k, s)| Some((k.parse().ok()?, s)))
+            .collect()
+    }
+
+    pub fn navs_dir(&self) -> PathBuf {
+        self.navs_dir.clone().unwrap_or_else(|| self.data_dir().join("navs"))
     }
 
     pub fn database_path(&self) -> PathBuf {
@@ -366,7 +458,7 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.refresh_seconds, 60);
         let f = &cfg.funds[0];
-        assert_eq!(cfg.holdings_order(f), ["fi_se", "manual", "proxy"]);
+        assert_eq!(cfg.holdings_order(f), default_holdings());
         assert_eq!(cfg.nav_order(f), ["avanza"]);
         assert_eq!(f.query().key_for("avanza"), Some("12345"));
         assert!(matches!(
@@ -417,6 +509,43 @@ mod tests {
         assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
         assert!(c.eodhd_key.is_none()); // blank counts as unset
         assert!(!format!("{c:?}").contains("from-env"));
+    }
+
+    #[test]
+    fn country_proxies_merge_bundled_and_user() {
+        let cfg = Config::from_toml(
+            r#"
+            [country_proxies]
+            SE = ["XACT-OMXS30.ST"]
+            default = ["VT"]
+            "#,
+        )
+        .unwrap();
+        let p = cfg.country_proxies();
+        let se: CountryCode = "SE".parse().unwrap();
+        let jp: CountryCode = "JP".parse().unwrap();
+        assert_eq!(p.for_country(Some(se)), [Symbol::new("XACT-OMXS30.ST")]);
+        assert_eq!(p.for_country(Some(jp))[0], Symbol::new("^N225"));
+        assert_eq!(p.for_country(None), [Symbol::new("VT")]);
+        assert!(Config::from_toml("[country_proxies]\nXYZ = [\"A\"]").is_err());
+    }
+
+    #[test]
+    fn alt_listings_merge_bundled_and_user() {
+        let cfg = Config::from_toml(
+            r#"
+            [alt_listings]
+            JP3633400001 = "TOYOF"
+            US0378331005 = "AAPL.MX"
+            "#,
+        )
+        .unwrap();
+        let alt = cfg.alt_listings();
+        let isin = |s: &str| s.parse::<Isin>().unwrap();
+        assert_eq!(alt[&isin("TW0002330008")], Symbol::new("TSM"));
+        assert_eq!(alt[&isin("JP3633400001")], Symbol::new("TOYOF"));
+        assert_eq!(alt[&isin("US0378331005")], Symbol::new("AAPL.MX"));
+        assert!(Config::from_toml("[alt_listings]\nXYZ = \"A\"").is_err());
     }
 
     #[test]

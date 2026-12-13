@@ -1,0 +1,414 @@
+<?xml version="1.0" encoding="UTF-8"?><edgarSubmission xmlns="http://www.sec.gov/edgar/nport" xmlns:com="http://www.sec.gov/edgar/common" xmlns:ncom="http://www.sec.gov/edgar/nportcommon" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <headerData>
+    <submissionType>NPORT-P</submissionType>
+    <isConfidential>false</isConfidential>
+    <filerInfo>
+
+      <filer>
+        <issuerCredentials>
+          <cik>0000044201</cik>
+          <ccc>XXXXXXXX</ccc>
+        </issuerCredentials>
+      </filer>
+
+
+      <seriesClassInfo>
+        <seriesId>S000009228</seriesId>
+        <classId>C000025073</classId>
+        <classId>C000025075</classId>
+        <classId>C000025076</classId>
+        <classId>C000025077</classId>
+        <classId>C000224555</classId>
+        <classId>C000224556</classId>
+        <classId>C000189486</classId>
+        <classId>C000025064</classId>
+        <classId>C000025071</classId>
+        <classId>C000025072</classId>
+        <classId>C000068598</classId>
+        <classId>C000180003</classId>
+        <classId>C000025065</classId>
+        <classId>C000025066</classId>
+        <classId>C000148456</classId>
+        <classId>C000025067</classId>
+        <classId>C000025068</classId>
+        <classId>C000025069</classId>
+        <classId>C000162626</classId>
+        <classId>C000077891</classId>
+        <classId>C000189487</classId>
+      </seriesClassInfo>
+
+
+    </filerInfo>
+  </headerData>
+  <formData>
+    <genInfo>
+      <regName>Growth Fund of America</regName>
+      <regFileNumber>811-00862</regFileNumber>
+      <regCik>0000044201</regCik>
+      <regLei>VOJHP0RJPD2FRCAXQJ44</regLei>
+      <regStreet1>6455 Irvine Center Drive</regStreet1>
+      <regCity>Irvine</regCity>
+      <regStateConditional regCountry="US" regState="US-CA"/>
+      <regZipOrPostalCode>92618-4518</regZipOrPostalCode>
+      <regPhone>9499755000</regPhone>
+      <seriesName>Growth Fund of America</seriesName>
+      <seriesId>S000009228</seriesId>
+      <seriesLei>VOJHP0RJPD2FRCAXQJ44</seriesLei>
+      <repPdEnd>2026-08-31</repPdEnd>
+      <repPdDate>2026-08-31</repPdDate>
+      <isFinalFiling>N</isFinalFiling>
+    </genInfo>
+    <fundInfo>
+      <totAssets>354114006088.220000000000</totAssets>
+      <totLiabs>906967679.450000000000</totLiabs>
+      <netAssets>353207038408.770000000000</netAssets>
+      <assetsAttrMiscSec>0.000000000000</assetsAttrMiscSec>
+      <assetsInvested>0.000000000000</assetsInvested>
+      <amtPayOneYrBanksBorr>0.000000000000</amtPayOneYrBanksBorr>
+      <amtPayOneYrCtrldComp>0.000000000000</amtPayOneYrCtrldComp>
+      <amtPayOneYrOthAffil>0.000000000000</amtPayOneYrOthAffil>
+      <amtPayOneYrOther>0.000000000000</amtPayOneYrOther>
+      <amtPayAftOneYrBanksBorr>0.000000000000</amtPayAftOneYrBanksBorr>
+      <amtPayAftOneYrCtrldComp>0.000000000000</amtPayAftOneYrCtrldComp>
+      <amtPayAftOneYrOthAffil>0.000000000000</amtPayAftOneYrOthAffil>
+      <amtPayAftOneYrOther>0.000000000000</amtPayAftOneYrOther>
+      <delayDeliv>0.000000000000</delayDeliv>
+      <standByCommit>0.000000000000</standByCommit>
+      <liquidPref>0.000000000000</liquidPref>
+      <cshNotRptdInCorD>0.000000000000</cshNotRptdInCorD>
+      <borrowers>
+        <borrower aggrVal="78827753.000000000000" lei="549300HN4UKV1E2R3U73" name="BofA Securities, Inc."/>
+        <borrower aggrVal="239756.000000000000" lei="549300JRHF1MHHWUAW04" name="National Financial Services LLC"/>
+        <borrower aggrVal="291719948.500000000000" lei="549300KUN9K9K32C6D97" name="BNP Paribas Prime Brokerage International, Limited"/>
+        <borrower aggrVal="1951646.700000000000" lei="58PU97L1C0WSRCWADL48" name="Jefferies LLC"/>
+        <borrower aggrVal="69519396.190000000000" lei="9R7GPTSO7KV3UQJZQ078" name="Morgan Stanley &amp; Co. LLC"/>
+        <borrower aggrVal="2785000.000000000000" lei="AC28XWWI3WIBK2824319" name="Barclays Capital Inc."/>
+        <borrower aggrVal="93810326.200000000000" lei="BFM8T61CT2L1QCEMIK50" name="UBS AG"/>
+        <borrower aggrVal="9758233.500000000000" lei="FOR8UP27PHTHYVLBNG30" name="Goldman Sachs &amp; Co. LLC"/>
+        <borrower aggrVal="4912164.000000000000" lei="MBNUM2BPBDO7JBLYG310" name="Citigroup Global Markets Inc."/>
+        <borrower aggrVal="1552445.000000000000" lei="RCNB6OTYUAMMP879YW96" name="BNP Paribas Securities Corp."/>
+        <borrower aggrVal="13923468.000000000000" lei="SUVUFHICNZMP2WKHG940" name="TD Securities (USA) LLC"/>
+        <borrower aggrVal="12427656.000000000000" lei="VYVVCKR63DVZZN70PB21" name="Wells Fargo Securities LLC"/>
+        <borrower aggrVal="10982328.500000000000" lei="ZBUT11V806EZRVTWT807" name="J.P. Morgan Securities LLC"/>
+      </borrowers>
+      <aggregateCondition isNonCashCollateral="Y">
+        <aggregateInfos>
+          <aggregateInfo amt="231596994" collatrl="220678632.55">
+            <invstCat>UST</invstCat>
+          </aggregateInfo>
+        </aggregateInfos>
+      </aggregateCondition>
+      <returnInfo>
+        <monthlyTotReturns>
+          <monthlyTotReturn classId="C000025064" rtn1="-0.5676239900000000" rtn2="-3.49" rtn3="3.81"/>
+          <monthlyTotReturn classId="C000025065" rtn1="-0.6227680000000000" rtn2="-3.54" rtn3="3.74"/>
+          <monthlyTotReturn classId="C000025066" rtn1="-0.6365889900000000" rtn2="-3.54" rtn3="3.74"/>
+          <monthlyTotReturn classId="C000025067" rtn1="-0.5865399900000000" rtn2="-3.51" rtn3="3.79"/>
+          <monthlyTotReturn classId="C000025068" rtn1="-0.5646970000000000" rtn2="-3.50" rtn3="3.82"/>
+          <monthlyTotReturn classId="C000025069" rtn1="-0.5326209900000000" rtn2="-3.47" rtn3="3.83"/>
+          <monthlyTotReturn classId="C000025071" rtn1="-0.6129980000000000" rtn2="-3.54" rtn3="3.74"/>
+          <monthlyTotReturn classId="C000025072" rtn1="-0.5579299900000000" rtn2="-3.49" rtn3="3.81"/>
+          <monthlyTotReturn classId="C000025073" rtn1="-0.5622490000000000" rtn2="-3.49" rtn3="3.81"/>
+          <monthlyTotReturn classId="C000025075" rtn1="-0.6209919900000000" rtn2="-3.55" rtn3="3.74"/>
+          <monthlyTotReturn classId="C000025076" rtn1="-0.5736879900000000" rtn2="-3.52" rtn3="3.79"/>
+          <monthlyTotReturn classId="C000068598" rtn1="-0.5467099900000000" rtn2="-3.46" rtn3="3.83"/>
+          <monthlyTotReturn classId="C000077891" rtn1="-0.5300499900000000" rtn2="-3.47" rtn3="3.84"/>
+          <monthlyTotReturn classId="C000148456" rtn1="-0.6048959900000000" rtn2="-3.53" rtn3="3.78"/>
+          <monthlyTotReturn classId="C000162626" rtn1="-0.5355490000000000" rtn2="-3.48" rtn3="3.83"/>
+          <monthlyTotReturn classId="C000180003" rtn1="-0.5304989900000000" rtn2="-3.46" rtn3="3.84"/>
+          <monthlyTotReturn classId="C000224555" rtn1="-0.5423769900000000" rtn2="-3.48" rtn3="3.84"/>
+          <monthlyTotReturn classId="C000224556" rtn1="-0.5299840000000000" rtn2="-3.47" rtn3="3.83"/>
+        </monthlyTotReturns>
+        <monthlyReturnCats>
+          <foreignExchgContracts>
+            <mon1 netRealizedGain="N/A" netUnrealizedAppr="N/A"/>
+            <mon2 netRealizedGain="-10.94" netUnrealizedAppr="N/A"/>
+            <mon3 netRealizedGain="N/A" netUnrealizedAppr="N/A"/>
+            <forwardCategory>
+              <instrMon1 netRealizedGain="N/A" netUnrealizedAppr="N/A"/>
+              <instrMon2 netRealizedGain="-10.94" netUnrealizedAppr="N/A"/>
+              <instrMon3 netRealizedGain="N/A" netUnrealizedAppr="N/A"/>
+            </forwardCategory>
+          </foreignExchgContracts>
+        </monthlyReturnCats>
+        <othMon1 netRealizedGain="2924283551.35" netUnrealizedAppr="-5050329158.03"/>
+        <othMon2 netRealizedGain="5880062388.44" netUnrealizedAppr="-18251427033.84"/>
+        <othMon3 netRealizedGain="2736209814.98" netUnrealizedAppr="10294804473.63"/>
+      </returnInfo>
+      <mon1Flow redemption="4149250807.9100" reinvestment="11152.1500" sales="2128117167.2900"/>
+      <mon2Flow redemption="4725860194.4100" reinvestment="451.2900" sales="2731525918.6200"/>
+      <mon3Flow redemption="5555532035.0200" reinvestment="-2256.2700" sales="3208069595.1600"/>
+
+
+    </fundInfo>
+    <invstOrSecs>
+      
+      <invstOrSec>
+        <name>EPIC GAMES INC</name>
+        <lei>549300I2RHITL4UP9K78</lei>
+        <title>EPIC GAMES INC PP (DRS) (NOT LISTED OR TRADING)</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <ticker value="748448Z"/>
+          <other otherDesc="CGSymbol" value="ECE283892"/>
+        </identifiers>
+        <balance>84249.00</balance>
+        <units>NS</units>
+        <curCd>USD</curCd>
+        <valUSD>31239529.20</valUSD>
+        <pctVal>0.0088445376</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>US</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>3</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>L'OREAL SA</name>
+        <lei>529900JI1GG6F7RKVI53</lei>
+        <title>L'OREAL SA (LOYALTY BONUS DIV) (NOT LISTED OR TRADING)</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <isin value="FR0011149590"/>
+          <other otherDesc="CGSymbol" value="ECL159349"/>
+        </identifiers>
+        <balance>230933.00</balance>
+        <units>NS</units>
+        <currencyConditional curCd="EUR" exchangeRt="0.860919"/>
+        <valUSD>103192015.02</valUSD>
+        <pctVal>0.0292157301</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>FR</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>2</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>L'OREAL SA</name>
+        <lei>529900JI1GG6F7RKVI53</lei>
+        <title>L'OREAL SA LOYALTY BONUS SHARES 2027 (NOT LISTED OR TRADING)</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <isin value="FR001400UH43"/>
+          <ticker value="2538384D"/>
+          <other otherDesc="CGSymbol" value="ECL390677"/>
+        </identifiers>
+        <balance>423601.00</balance>
+        <units>NS</units>
+        <currencyConditional curCd="EUR" exchangeRt="0.860919"/>
+        <valUSD>189285380.41</valUSD>
+        <pctVal>0.0535904894</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>FR</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>2</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>L'OREAL SA</name>
+        <lei>529900JI1GG6F7RKVI53</lei>
+        <title>L'OREAL SA LOYALTY BONUS SHARES 2028 (NOT LISTED OR TRADING)</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <isin value="FR0014013RC7"/>
+          <ticker value="2619479D"/>
+          <other otherDesc="CGSymbol" value="ECL412303"/>
+        </identifiers>
+        <balance>584816.00</balance>
+        <units>NS</units>
+        <currencyConditional curCd="EUR" exchangeRt="0.860919"/>
+        <valUSD>261324026.68</valUSD>
+        <pctVal>0.0739860757</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>FR</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>2</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>CONSTELLATION SOFTWARE INC</name>
+        <lei>549300B6PYHMCTDWQV29</lei>
+        <title>CONSTELLATION SOFTWARE INC WTS 1:1 @ CAD 03-31-40 (NOT LISTED OR TRADING)</title>
+        <cusip>21037X134</cusip>
+        <identifiers>
+          <isin value="CA21037X1345"/>
+          <other otherDesc="CGSymbol" value="EWC21410"/>
+        </identifiers>
+        <balance>180549.00</balance>
+        <units>NS</units>
+        <currencyConditional curCd="CAD" exchangeRt="1.385950"/>
+        <valUSD>0.01</valUSD>
+        <pctVal>0.0000000000</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>CA</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>3</fairValLevel>
+        <derivativeInfo>
+          <optionSwaptionWarrantDeriv derivCat="WAR">
+            <counterparties>
+              <counterpartyName>N/A</counterpartyName>
+              <counterpartyLei>N/A</counterpartyLei>
+            </counterparties>
+            <putOrCall>Call</putOrCall>
+            <writtenOrPur>Purchased</writtenOrPur>
+            <descRefInstrmnt>
+              <otherRefInst>
+                <issuerName>CONSTELLATION SOFTWARE INC</issuerName>
+                <issueTitle>CONSTELLATION SOFTWARE INC CAD SUB FRN 03-31-40</issueTitle>
+                <identifiers>
+                  <other otherDesc="CGSymbol" value="FCC94850"/>
+                </identifiers>
+              </otherRefInst>
+            </descRefInstrmnt>
+            <shareNo>180549</shareNo>
+            <exercisePrice>11.500000000000</exercisePrice>
+            <exercisePriceCurCd>CAD</exercisePriceCurCd>
+            <expDt>2040-03-31</expDt>
+            <delta>XXXX</delta>
+            <unrealizedAppr>0.000000000000</unrealizedAppr>
+          </optionSwaptionWarrantDeriv>
+        </derivativeInfo>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>SK HYNIX INC</name>
+        <lei>988400XAIK6XISWQV045</lei>
+        <title>SK HYNIX INC</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <isin value="KR7000660001"/>
+          <ticker value="000660"/>
+          <other otherDesc="CG Symbol" value="000660"/>
+        </identifiers>
+        <balance>3378829.00</balance>
+        <units>NS</units>
+        <currencyConditional curCd="KRW" exchangeRt="1368.600000"/>
+        <valUSD>4132807062.69</valUSD>
+        <pctVal>1.1700806081</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EC</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>KR</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>1</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      
+      <invstOrSec>
+        <name>CAPITAL GROUP CENTRAL CASH FUND</name>
+        <lei>549300YD0SRETB6WWP29</lei>
+        <title>CAPITAL GROUP CENTRAL CASH FUND</title>
+        <cusip>14020B102</cusip>
+        <identifiers>
+          <isin value="US14020B1026"/>
+          <ticker value="CMQXX"/>
+          <other otherDesc="CG Symbol" value="MFC705"/>
+        </identifiers>
+        <balance>75724861.36</balance>
+        <units>NS</units>
+        <curCd>USD</curCd>
+        <valUSD>7571728887.39</valUSD>
+        <pctVal>2.1437083818</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>STIV</assetCat>
+        <issuerCat>RF</issuerCat>
+        <invCountry>US</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>1</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+      <invstOrSec>
+        <name>ANTHROPIC PBC</name>
+        <lei>984500B6DEB8CEBC4Z70</lei>
+        <title>ANTHROPIC PBC CL F-1 PFD PP (PHYSICAL) (NOT LISTED OR TRADING)</title>
+        <cusip>N/A</cusip>
+        <identifiers>
+          <ticker value="1892140D"/>
+          <other otherDesc="CGSymbol" value="ECA408707"/>
+        </identifiers>
+        <balance>2859590.00</balance>
+        <units>NS</units>
+        <curCd>USD</curCd>
+        <valUSD>2148467158.80</valUSD>
+        <pctVal>0.6082741636</pctVal>
+        <payoffProfile>Long</payoffProfile>
+        <assetCat>EP</assetCat>
+        <issuerCat>CORP</issuerCat>
+        <invCountry>US</invCountry>
+
+        <isRestrictedSec>N</isRestrictedSec>
+
+        <fairValLevel>3</fairValLevel>
+        <securityLending>
+          <isCashCollateral>N</isCashCollateral>
+          <isNonCashCollateral>N</isNonCashCollateral>
+          <isLoanByFund>N</isLoanByFund>
+        </securityLending>
+      </invstOrSec>
+    </invstOrSecs>
+    <signature>
+      <ncom:dateSigned>2026-10-28</ncom:dateSigned>
+      <ncom:nameOfApplicant>Growth Fund of America</ncom:nameOfApplicant>
+      <ncom:signature>Scott Lewis</ncom:signature>
+      <ncom:signerName>Scott Lewis</ncom:signerName>
+      <ncom:title>Compliance Specialist Senior</ncom:title>
+    </signature>
+  </formData>
+</edgarSubmission>

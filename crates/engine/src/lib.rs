@@ -8,6 +8,7 @@
 
 mod engine;
 mod fund;
+mod model;
 mod pricing;
 pub mod view;
 
@@ -19,7 +20,10 @@ use fondkoll_data::Config;
 use tokio::sync::{mpsc, watch};
 
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
-pub use view::{ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, Region, Snapshot};
+pub use view::{
+    ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region, ResidualView,
+    Snapshot,
+};
 
 /// Requests from the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

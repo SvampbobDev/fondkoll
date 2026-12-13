@@ -139,6 +139,25 @@ fn print_snapshot(snap: &Snapshot) {
         if let Some(r) = f.reference {
             println!("  measured from: {}", r.format("%Y-%m-%d %H:%M UTC"));
         }
+        if let Some(n) = &f.last_nav {
+            println!(
+                "  last NAV: {:.4} {} on {}{}",
+                n.value,
+                n.currency,
+                n.date,
+                n.change.map(|c| format!(" ({})", pct(c))).unwrap_or_default()
+            );
+        }
+        if let Some(m) = &f.model {
+            println!(
+                "  proxy model: {} betas {:?}, R² {:.2} over {} days{}",
+                m.symbols.join(", "),
+                m.betas.iter().map(|b| (b * 100.0).round() / 100.0).collect::<Vec<_>>(),
+                m.r_squared,
+                m.n_obs,
+                if m.used { ", in use" } else { "" }
+            );
+        }
         match &f.estimate {
             Some(e) => {
                 println!(
@@ -153,6 +172,16 @@ fn print_snapshot(snap: &Snapshot) {
                     e.confidence.score * 100.0
                 );
                 println!("  signals: {}", status_summary(e));
+                if let Some(r) = &e.residual {
+                    println!(
+                        "  modelled part: {:.1}% by {} ({} → {:+.3}%), quality {:.2}",
+                        r.weight * 100.0,
+                        r.method,
+                        pct(r.nav_return),
+                        r.contribution * 100.0,
+                        r.quality
+                    );
+                }
                 println!("  top contributors:");
                 for c in e.contributors.iter().take(10) {
                     println!(

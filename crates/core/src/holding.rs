@@ -62,9 +62,46 @@ pub struct HoldingsSnapshot {
     /// Identifier of the concrete source adapter, e.g. `"fi_se"`.
     pub source_id: String,
     pub holdings: Vec<Holding>,
+    /// Whole-fund weight per country (fractions), when the source publishes
+    /// it separately from a partial holdings list. Used to model the
+    /// undisclosed remainder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub country_weights: Vec<(CountryCode, f64)>,
 }
 
 impl HoldingsSnapshot {
+    /// Weight per country of the part not covered by listed holdings, as
+    /// fractions of that part (summing to 1). Uses `country_weights` minus
+    /// the listed holdings' countries; empty when unknown.
+    pub fn undisclosed_countries(&self) -> Vec<(CountryCode, f64)> {
+        let undisclosed = self.undisclosed_weight();
+        if self.country_weights.is_empty() || undisclosed < 1e-6 {
+            return Vec::new();
+        }
+        let mut rest: Vec<(CountryCode, f64)> = self
+            .country_weights
+            .iter()
+            .map(|&(c, w)| {
+                let listed: f64 = self
+                    .holdings
+                    .iter()
+                    .filter(|h| h.country == Some(c))
+                    .map(|h| h.weight)
+                    .sum();
+                (c, (w - listed).max(0.0))
+            })
+            .filter(|(_, w)| *w > 1e-9)
+            .collect();
+        let total: f64 = rest.iter().map(|(_, w)| w).sum();
+        if total < 1e-9 {
+            return Vec::new();
+        }
+        for (_, w) in &mut rest {
+            *w /= total;
+        }
+        rest
+    }
+
     /// Sum of the listed weights. For a top-10 factsheet this is well below 1.
     pub fn disclosed_weight(&self) -> f64 {
         self.holdings.iter().map(|h| h.weight).sum()
@@ -210,6 +247,7 @@ mod tests {
             source: SourceKind::Regulatory,
             source_id: "test".into(),
             holdings,
+            country_weights: Vec::new(),
         }
     }
 
@@ -227,6 +265,25 @@ mod tests {
         assert_relative_eq!(s.disclosed_weight(), 0.6, epsilon = 1e-12);
         assert_relative_eq!(s.undisclosed_weight(), 0.4, epsilon = 1e-12);
         assert_eq!(s.age_days(NaiveDate::from_ymd_opt(2026, 12, 13).unwrap()), 74);
+    }
+
+    #[test]
+    fn undisclosed_countries_subtract_listed_holdings() {
+        let us: CountryCode = "US".parse().unwrap();
+        let se: CountryCode = "SE".parse().unwrap();
+        let mut a = h(Some(A), 0.3, AssetClass::Equity);
+        a.country = Some(us);
+        let mut b = h(Some(B), 0.1, AssetClass::Equity);
+        b.country = Some(se);
+        let mut s = snap(ROOT, vec![a, b]);
+        assert!(s.undisclosed_countries().is_empty(), "no country breakdown");
+        // Whole fund: 60% US, 40% SE. Listed: 30% US, 10% SE. Rest: 30/30.
+        s.country_weights = vec![(us, 0.6), (se, 0.4)];
+        let rest = s.undisclosed_countries();
+        assert_eq!(rest.len(), 2);
+        for (_, w) in &rest {
+            assert_relative_eq!(*w, 0.5, epsilon = 1e-12);
+        }
     }
 
     #[test]

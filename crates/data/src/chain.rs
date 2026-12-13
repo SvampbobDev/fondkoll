@@ -66,13 +66,26 @@ impl HoldingsChain {
     /// the next source is tried.
     pub async fn fetch(&self, fund: &FundQuery, order: &[String]) -> ChainResult {
         let mut result = ChainResult::default();
-        for id in order {
+        for entry in order {
+            // `id:key` passes `key` to the source as `source_keys[id]`.
+            let (id, param) = crate::nav::split_entry(entry);
+            let id = id.to_owned();
             let Some(source) = self.sources.iter().find(|s| s.id() == id) else {
                 result.attempts.push(Attempt {
-                    source_id: id.clone(),
+                    source_id: id,
                     outcome: AttemptOutcome::UnknownSource,
                 });
                 continue;
+            };
+            let query;
+            let fund = match param {
+                Some(p) => {
+                    let mut q = fund.clone();
+                    q.source_keys.insert(id.clone(), p.to_owned());
+                    query = q;
+                    &query
+                }
+                None => fund,
             };
             let outcome = match source.holdings(fund).await {
                 Ok(Some(snap)) => {
@@ -135,6 +148,7 @@ mod tests {
             source: SourceKind::Manual,
             source_id: "b".into(),
             holdings: vec![],
+            country_weights: Vec::new(),
         }))
     }
 
@@ -159,5 +173,33 @@ mod tests {
         assert!(matches!(outcomes[1].1, AttemptOutcome::Failed(_)));
         assert_eq!(outcomes[2], ("none", &AttemptOutcome::NotCovered));
         assert!(matches!(outcomes[3].1, AttemptOutcome::Found { holdings: 0, .. }));
+    }
+
+    struct NeedsKey;
+
+    #[async_trait]
+    impl HoldingsSource for NeedsKey {
+        fn id(&self) -> &str {
+            "keyed"
+        }
+        fn kind(&self) -> SourceKind {
+            SourceKind::Regulatory
+        }
+        async fn holdings(&self, fund: &FundQuery) -> Result<Option<HoldingsSnapshot>> {
+            match fund.key_for("keyed") {
+                Some("K1") => snap(),
+                _ => Ok(None),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn entry_parameter_becomes_source_key() {
+        let chain = HoldingsChain::new().with(Arc::new(NeedsKey));
+        let r = chain.fetch(&FundQuery::default(), &["keyed".into()]).await;
+        assert!(r.snapshot.is_none());
+        let r = chain.fetch(&FundQuery::default(), &["keyed:K1".into()]).await;
+        assert!(r.snapshot.is_some());
+        assert_eq!(r.attempts[0].source_id, "keyed");
     }
 }

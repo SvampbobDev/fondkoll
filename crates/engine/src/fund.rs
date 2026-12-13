@@ -1,15 +1,35 @@
 //! Per-fund state: holdings, their resolved listings and the last estimate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
-use fondkoll_core::{AssetClass, FundSpec, HoldingsSnapshot, ValuationPoint};
-use fondkoll_data::exchanges::EXCHANGES;
+use fondkoll_core::{
+    AssetClass, CountryCode, Currency, FundSpec, HoldingsSnapshot, Isin, LinearModel, SecurityId, Symbol,
+    ValuationPoint,
+};
+use fondkoll_data::exchanges::{EXCHANGES, by_yahoo_symbol};
 use fondkoll_data::resolve::{CompositeResolver, ResolutionCache};
-use fondkoll_data::{Config, FundConfig, Listing, ResolveRequest, SymbolResolver, TomlCalendar};
+use fondkoll_data::{Config, CountryProxies, FundConfig, Listing, ResolveRequest, SymbolResolver, TomlCalendar};
 
-use crate::view::EstimateView;
+use crate::view::{EstimateView, NavInfo};
+
+/// Lookup tables shared by all funds.
+#[derive(Debug, Default)]
+pub struct Tables {
+    /// Share ISIN → alternative listing (ADR/GDR).
+    pub alt_listings: HashMap<Isin, Symbol>,
+    pub proxies: CountryProxies,
+}
+
+/// A regression of the fund's daily NAV returns on proxy returns.
+#[derive(Debug, Clone)]
+pub struct ProxyModel {
+    pub symbols: Vec<Symbol>,
+    pub model: LinearModel,
+    /// Date of the last NAV used in the fit.
+    pub last_nav: NaiveDate,
+}
 
 /// Resolve this many holdings per step, so the first estimate appears
 /// before a large fund is fully mapped.
@@ -24,9 +44,20 @@ pub struct FundState {
     pub snapshot: Option<HoldingsSnapshot>,
     /// Primary listing per holding (same order as `snapshot.holdings`).
     pub listings: Vec<Option<Listing>>,
+    /// Alternative listing per holding, used while the primary market is
+    /// closed (same order as `snapshot.holdings`).
+    pub alts: Vec<Option<Symbol>>,
+    /// Country proxies for the countries this fund invests in.
+    pub proxy_symbols: Vec<Symbol>,
     /// Holdings still to resolve, largest weight first.
     pub pending: Vec<usize>,
     pub holdings_checked: Option<DateTime<Utc>>,
+    pub nav_checked: Option<DateTime<Utc>>,
+    pub last_nav: Option<NavInfo>,
+    pub model: Option<ProxyModel>,
+    pub model_checked: Option<DateTime<Utc>>,
+    /// Valuation instant whose gap in the intraday series has been filled.
+    pub backfilled_for: Option<DateTime<Utc>>,
     pub estimate: Option<EstimateView>,
     pub problem: Option<String>,
 }
@@ -70,11 +101,27 @@ impl FundState {
             spec,
             snapshot: None,
             listings: Vec::new(),
+            alts: Vec::new(),
+            proxy_symbols: Vec::new(),
             pending: Vec::new(),
             holdings_checked: None,
+            nav_checked: None,
+            last_nav: None,
+            model: None,
+            model_checked: None,
+            backfilled_for: None,
             estimate: None,
             problem: None,
         }
+    }
+
+    /// Symbols a whole-fund regression is fitted on: the configured proxies,
+    /// else the first world proxy.
+    pub fn regression_symbols(&self, tables: &Tables) -> Vec<Symbol> {
+        if !self.cfg.proxies.is_empty() {
+            return self.cfg.proxies.clone();
+        }
+        tables.proxies.for_country(None).iter().take(1).cloned().collect()
     }
 
     /// Whether the fund values on a local date.
@@ -100,7 +147,31 @@ impl FundState {
     }
 
     /// Replace the holdings; listings are looked up again.
-    pub fn set_snapshot(&mut self, snap: HoldingsSnapshot) {
+    pub fn set_snapshot(&mut self, snap: HoldingsSnapshot, tables: &Tables) {
+        self.alts = snap
+            .holdings
+            .iter()
+            .map(|h| match &h.id {
+                Some(SecurityId::Isin(i)) => tables.alt_listings.get(i).cloned(),
+                _ => None,
+            })
+            .collect();
+        let mut countries: Vec<Option<CountryCode>> = snap
+            .holdings
+            .iter()
+            .filter(|h| h.asset_class != AssetClass::Cash)
+            .map(|h| h.country)
+            .chain(snap.country_weights.iter().map(|(c, _)| Some(*c)))
+            .chain([None])
+            .collect();
+        countries.sort();
+        countries.dedup();
+        let mut seen = HashSet::new();
+        self.proxy_symbols = countries
+            .into_iter()
+            .flat_map(|c| tables.proxies.for_country(c).iter().cloned())
+            .filter(|s| seen.insert(s.clone()))
+            .collect();
         let mut pending: Vec<usize> = snap
             .holdings
             .iter()
@@ -155,13 +226,37 @@ impl FundState {
             .sum()
     }
 
-    /// Resolved listings with their exchange, deduplicated by symbol.
-    pub fn symbols(&self) -> HashMap<fondkoll_core::Symbol, Option<String>> {
-        self.listings
+    /// Every symbol the estimate may use, with its exchange when known:
+    /// resolved listings, alternative listings, country proxies and the
+    /// regression proxies.
+    pub fn symbols(&self, tables: &Tables) -> HashMap<Symbol, Option<String>> {
+        let mut out: HashMap<Symbol, Option<String>> = HashMap::new();
+        let extra = self.alts.iter().flatten().chain(&self.proxy_symbols).cloned();
+        let model = self.model.iter().flat_map(|m| m.symbols.iter().cloned());
+        for s in extra.chain(model).chain(self.regression_symbols(tables)) {
+            let mic = by_yahoo_symbol(s.as_str()).map(|e| e.mic.to_owned());
+            out.insert(s, mic);
+        }
+        for l in self.listings.iter().flatten() {
+            out.insert(l.symbol.clone(), l.mic.clone());
+        }
+        out
+    }
+
+    /// Fund-class holdings with an ISIN: candidates for look-through.
+    pub fn fund_holdings(snap: &HoldingsSnapshot) -> Vec<Isin> {
+        snap.holdings
             .iter()
-            .flatten()
-            .map(|l| (l.symbol.clone(), l.mic.clone()))
+            .filter(|h| h.asset_class == AssetClass::Fund)
+            .filter_map(|h| match &h.id {
+                Some(SecurityId::Isin(i)) => Some(*i),
+                _ => None,
+            })
             .collect()
+    }
+
+    pub fn nav_currency(&self) -> Currency {
+        self.spec.nav_currency
     }
 }
 
@@ -214,19 +309,31 @@ mod tests {
     async fn resolves_largest_first_and_skips_cash() {
         let mut f = state();
         let isin: Isin = "SE0003299999".parse().unwrap();
-        f.set_snapshot(HoldingsSnapshot {
-            fund: isin,
-            as_of: "2026-09-30".parse().unwrap(),
-            source: SourceKind::Regulatory,
-            source_id: "fi_se".into(),
-            holdings: vec![
-                holding(Some("SE0000115446"), 0.1, AssetClass::Equity),
-                holding(Some("US0378331005"), 0.3, AssetClass::Equity),
-                holding(None, 0.05, AssetClass::Cash),
-                holding(Some("SE0000242455"), 0.2, AssetClass::Bond),
-            ],
-        });
+        let tables = Tables {
+            alt_listings: [("US0378331005".parse().unwrap(), Symbol::new("AAPL.MX"))].into(),
+            proxies: config().country_proxies(),
+        };
+        f.set_snapshot(
+            HoldingsSnapshot {
+                fund: isin,
+                as_of: "2026-09-30".parse().unwrap(),
+                source: SourceKind::Regulatory,
+                source_id: "fi_se".into(),
+                holdings: vec![
+                    holding(Some("SE0000115446"), 0.1, AssetClass::Equity),
+                    holding(Some("US0378331005"), 0.3, AssetClass::Equity),
+                    holding(None, 0.05, AssetClass::Cash),
+                    holding(Some("SE0000242455"), 0.2, AssetClass::Bond),
+                ],
+                country_weights: Vec::new(),
+            },
+            &tables,
+        );
         assert_eq!(f.pending, vec![1, 0]);
+        assert_eq!(f.alts[1], Some(Symbol::new("AAPL.MX")));
+        // Holdings without a country use the world proxies.
+        assert_eq!(f.proxy_symbols, tables.proxies.for_country(None));
+        assert!(f.symbols(&tables).contains_key(&Symbol::new("AAPL.MX")));
         // No resolvers configured: everything comes back unresolved.
         assert_eq!(f.resolve_next(1).await.unwrap(), 1);
         assert_eq!(f.pending, vec![0]);

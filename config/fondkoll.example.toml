@@ -13,6 +13,10 @@ base_currency = "SEK"
 # Folder with manual holdings files named <ISIN>.toml. Default: <data_dir>/holdings.
 # holdings_dir = "D:/Data/fondkoll/holdings"
 
+# Folder with manual NAV files named <ISIN>.csv (date,nav[,currency]).
+# Default: <data_dir>/navs.
+# navs_dir = "D:/Data/fondkoll/navs"
+
 # Seconds between live updates while a relevant market is open (minimum 10).
 refresh_seconds = 60
 
@@ -20,13 +24,32 @@ refresh_seconds = 60
 # `value`. All are optional.
 [api]
 openfigi_key = { env = "OPENFIGI_API_KEY" }    # raises OpenFIGI rate limits
-sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # SEC asks for "Name email@example.com"
+sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # needed for SEC N-PORT; SEC asks for "Name email@example.com"
 eodhd_key = { env = "EODHD_API_KEY" }          # optional paid NAV source
 
 # Source order used unless a fund says otherwise.
+#   fi_se      Swedish funds, Finansinspektionen quarterly filings
+#   sec_nport  US funds, SEC N-PORT filings (key: ticker or series id)
+#   ishares    US iShares ETFs, issuer CSV (key: product page URL)
+#   manual     <holdings_dir>/<ISIN>.toml
+#   avanza     top holdings + country mix from Avanza's fund guide
+#   proxy      no holdings: regression of NAV returns on `proxies`
 [defaults]
-holdings = ["fi_se", "manual", "proxy"]
-nav = ["avanza", "yahoo", "manual"]
+holdings = ["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"]
+nav = ["avanza", "yahoo", "manual", "eodhd"]
+
+# Proxy symbols per country (ISO code, or "default"), replacing the bundled
+# table in config/proxies.toml for that country. Used for holdings whose
+# market has not traded since the valuation point and for the part of a fund
+# that is not priced holding by holding.
+[country_proxies]
+# SE = ["^OMX", "EWD"]
+# default = ["ACWI"]
+
+# Share ISIN → alternative listing (ADR/GDR) used while the home market is
+# closed, added to the bundled table in config/alt_listings.toml.
+[alt_listings]
+# "JP3633400001" = "TM"
 
 # Identifier → Yahoo symbol, for all funds. Keys are ISIN, CUSIP, SEDOL or FIGI.
 [ticker_overrides]
@@ -43,6 +66,25 @@ valuation_point = "16:00 Europe/Stockholm"
 # calendar = "XSTO"
 hedged = false
 
+# A US ETF with issuer holdings and Yahoo NAVs.
+# [[fund]]
+# isin = "US4642872000"
+# name = "iShares Core S&P 500 ETF"
+# nav_currency = "USD"
+# valuation_point = "16:00 America/New_York"
+# holdings = ["ishares"]
+# nav = ["yahoo:IVV"]
+# source_keys = { ishares = "https://www.ishares.com/us/products/239726/ishares-core-s-p-500-etf" }
+
+# A US mutual fund from SEC N-PORT (needs sec_user_agent).
+# [[fund]]
+# isin = "US3998741066"
+# name = "American Funds Growth Fund of America A"
+# nav_currency = "USD"
+# valuation_point = "16:00 America/New_York"
+# holdings = ["sec_nport:AGTHX"]
+# nav = ["yahoo:AGTHX"]
+
 # [[fund]]
 # isin = "LU0099574567"
 # name = "Fidelity Global Technology A-Dis-EUR"
@@ -50,7 +92,10 @@ hedged = false
 # valuation_point = "close 23:00 Europe/Luxembourg"
 # holdings = ["manual", "proxy"]
 # nav = ["avanza", "yahoo:0P00000ABC.F"]
-# proxies = ["XLK", "EURUSD=X"]
+# Regression proxies (default: the first world proxy, ACWI). Fitted on about a
+# year of NAVs; used for the modelled part when R² ≥ 0.5, or for the whole
+# fund when it has no holdings.
+# proxies = ["XLK"]
 # source_keys = { fi_se = "SE0005993078" }   # when FI lists the fund under another ISIN
 # [fund.ticker_overrides]
 # "TW0002330008" = "TSM"                      # use the ADR for this fund

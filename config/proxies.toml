@@ -1,0 +1,57 @@
+# Country proxies: symbols that track a country's equity market.
+#
+# Used for holdings whose own market is closed (the proxy that traded most
+# recently since the fund's valuation point is used, with beta 1) and for the
+# part of a fund that is not priced holding by holding (undisclosed weight and
+# untracked holdings), weighted by country.
+#
+# Order is a preference only; each list mixes a local index (live in local
+# hours) with a US-listed ETF or CME future (live in US hours). Override per
+# country in fondkoll.toml:
+#
+#   [country_proxies]
+#   SE = ["^OMX", "EWD"]
+#
+# `default` is used for holdings with an unknown country.
+
+[country]
+default = ["ACWI", "URTH"]
+US = ["ES=F", "SPY"]
+CA = ["^GSPTSE", "EWC"]
+MX = ["^MXX", "EWW"]
+BR = ["^BVSP", "EWZ"]
+CL = ["ECH"]
+AR = ["ARGT"]
+SE = ["^OMX", "EWD"]
+DK = ["^OMXC25", "EDEN"]
+FI = ["^OMXH25", "EFNL"]
+NO = ["ENOR"]
+DE = ["^GDAXI", "EWG"]
+FR = ["^FCHI", "EWQ"]
+GB = ["^FTSE", "EWU"]
+NL = ["^AEX", "EWN"]
+CH = ["^SSMI", "EWL"]
+IT = ["FTSEMIB.MI", "EWI"]
+ES = ["^IBEX", "EWP"]
+BE = ["^BFX", "EWK"]
+AT = ["^ATX", "EWO"]
+IE = ["^ISEQ", "EIRL"]
+PL = ["EPOL"]
+GR = ["GREK"]
+IL = ["^TA125.TA", "EIS"]
+TR = ["XU100.IS", "TUR"]
+ZA = ["EZA"]
+SA = ["KSA"]
+JP = ["^N225", "NIY=F", "EWJ"]
+HK = ["^HSI", "EWH"]
+CN = ["000300.SS", "MCHI"]
+TW = ["^TWII", "EWT"]
+KR = ["^KS11", "EWY"]
+IN = ["^NSEI", "INDA"]
+AU = ["^AXJO", "EWA"]
+NZ = ["^NZ50", "ENZL"]
+SG = ["^STI", "EWS"]
+TH = ["^SET.BK", "THD"]
+ID = ["^JKSE", "EIDO"]
+MY = ["^KLSE", "EWM"]
+PH = ["PSEI.PS", "EPHE"]

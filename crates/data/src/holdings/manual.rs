@@ -101,6 +101,7 @@ impl ManualHoldingsSource {
             source: SourceKind::Manual,
             source_id: SOURCE_ID.to_owned(),
             holdings,
+            country_weights: Vec::new(),
         })
     }
 }

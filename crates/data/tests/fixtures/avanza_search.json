@@ -1,0 +1,26 @@
+{
+ "totalNumberOfHits": 1,
+ "hits": [
+  {
+   "type": "FUND",
+   "title": "Fidelity Global Technology A-Dis-EUR",
+   "orderBookId": "379"
+  }
+ ],
+ "searchQuery": "LU0099574567",
+ "searchFilter": {
+  "types": []
+ },
+ "facets": {
+  "types": [
+   {
+    "type": "FUND",
+    "count": 1
+   }
+  ]
+ },
+ "pagination": {
+  "size": 10,
+  "from": 0
+ }
+}

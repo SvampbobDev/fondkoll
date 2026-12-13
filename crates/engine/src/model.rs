@@ -1,0 +1,572 @@
+//! From holdings, reference prices and current prices to an estimate.
+//!
+//! Each holding gets the best signal available, in this order:
+//!
+//! 1. its own listing, once it has traded since the reference `R` (live);
+//! 2. an alternative listing (ADR/GDR) that has traded since `R`;
+//! 3. while its own market has not traded since `R` (stale): the country
+//!    proxy that traded most recently since `R`, with beta 1;
+//! 4. otherwise the holding stays stale (unchanged) or, without any listing,
+//!    untracked.
+//!
+//! Untracked holdings and the undisclosed remainder form the residual. It is
+//! modelled by the whole-fund regression on proxies when that fits well,
+//! otherwise by the country proxies weighted by the residual's country mix.
+//! Funds without holdings use the regression alone.
+
+use std::collections::{BTreeMap, HashMap};
+
+use chrono::{DateTime, Utc};
+use fondkoll_core::currency::fx_return;
+use fondkoll_core::{
+    AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, Holding,
+    PriceSignal, ResidualSignal, SignalStatus, Symbol,
+};
+use fondkoll_data::{CountryProxies, IntradayPoint};
+
+use crate::fund::FundState;
+use crate::pricing::{self, NoSignal, PriceView, ReferenceData, SignalInput};
+use crate::view::{ContributorView, EstimateView, Region, ResidualView};
+
+/// Fit needed before the regression replaces the country model.
+pub const MIN_MODEL_R2: f64 = 0.5;
+/// Quality credited to the country-proxy residual model.
+const COUNTRY_MODEL_QUALITY: f64 = 0.5;
+const TOP_CONTRIBUTORS: usize = 15;
+
+/// What the estimate is computed from.
+pub struct ModelContext<'a> {
+    pub fund: &'a FundState,
+    pub reference: &'a ReferenceData,
+    /// The valuation instant returns are measured from.
+    pub r: DateTime<Utc>,
+    pub base_currency: Currency,
+    pub proxies: &'a CountryProxies,
+}
+
+/// A signal and the symbol it came from.
+type Chosen = (PriceSignal, Symbol);
+
+impl ModelContext<'_> {
+    fn observe(&self, prices: &dyn PriceView, s: &Symbol, ccy: Option<Currency>) -> Result<PriceSignal, NoSignal> {
+        pricing::signal(SignalInput {
+            quote: prices.observe(s),
+            reference_price: self.reference.price(s),
+            reference_time: self.r,
+            listing_currency: ccy,
+        })
+    }
+
+    /// The country proxy with the most recent price, live ones only if
+    /// `live_only`.
+    fn best_proxy(&self, prices: &dyn PriceView, country: Option<CountryCode>, live_only: bool) -> Option<Chosen> {
+        let candidates = self.proxies.for_country(country);
+        let candidates = if candidates.is_empty() {
+            self.proxies.for_country(None)
+        } else {
+            candidates
+        };
+        candidates
+            .iter()
+            .filter_map(|s| {
+                let sig = self.observe(prices, s, None).ok()?;
+                if live_only && sig.status != SignalStatus::Live {
+                    return None;
+                }
+                let time = prices.observe(s).map(|o| o.time);
+                Some((time, sig, s))
+            })
+            .max_by_key(|(time, ..)| *time)
+            .map(|(_, sig, s)| (sig, s.clone()))
+    }
+
+    /// The signal for holding `i`, or why there is none.
+    fn choose(&self, prices: &dyn PriceView, i: usize, h: &Holding) -> Result<Chosen, NoSignal> {
+        let f = self.fund;
+        let own = f.listings[i]
+            .as_ref()
+            .map(|l| (l.symbol.clone(), self.observe(prices, &l.symbol, l.currency)));
+        if let Some((s, Ok(sig))) = &own
+            && sig.status == SignalStatus::Live
+        {
+            return Ok((*sig, s.clone()));
+        }
+        if let Some(alt) = &f.alts[i]
+            && let Ok(sig) = self.observe(prices, alt, None)
+            && sig.status == SignalStatus::Live
+        {
+            return Ok((PriceSignal::alt_listing(sig.price_return, sig.currency), alt.clone()));
+        }
+        match own {
+            Some((s, Ok(stale))) => match self.best_proxy(prices, h.country, true) {
+                Some((p, ps)) => Ok((PriceSignal::proxy(p.price_return, 1.0, p.currency), ps)),
+                None => Ok((stale, s)),
+            },
+            Some((_, Err(why))) => Err(why),
+            None => Err(NoSignal::NoReferencePrice),
+        }
+    }
+
+    /// Return of `s` since `R` converted to the NAV currency.
+    fn nav_return_of(&self, prices: &dyn PriceView, s: &Symbol) -> Option<f64> {
+        let sig = self.observe(prices, s, None).ok()?;
+        Some((1.0 + sig.price_return) * (1.0 + self.fx_to_nav(prices, sig.currency)) - 1.0)
+    }
+
+    fn fx_to_nav(&self, prices: &dyn PriceView, ccy: Currency) -> f64 {
+        if self.fund.spec.hedged {
+            return 0.0;
+        }
+        fx_return(&self.reference.fx, prices.fx(), ccy, self.fund.nav_currency()).unwrap_or(0.0)
+    }
+
+    /// The whole-fund regression's prediction, if a usable model exists.
+    fn regression(&self, prices: &dyn PriceView, min_r2: f64) -> Option<(ResidualSignal, String)> {
+        let m = self.fund.model.as_ref().filter(|m| m.model.r_squared >= min_r2)?;
+        let x: Vec<f64> = m
+            .symbols
+            .iter()
+            .map(|s| self.nav_return_of(prices, s))
+            .collect::<Option<_>>()?;
+        let ret = m.model.intercept + m.model.betas.iter().zip(&x).map(|(b, x)| b * x).sum::<f64>();
+        let names: Vec<&str> = m.symbols.iter().map(Symbol::as_str).collect();
+        Some((
+            ResidualSignal {
+                nav_return: ret,
+                quality: m.model.r_squared,
+            },
+            format!("regression on {}", names.join(", ")),
+        ))
+    }
+
+    /// Country proxies weighted by the residual's country mix.
+    fn country_model(
+        &self,
+        prices: &dyn PriceView,
+        holdings: &[Holding],
+        signals: &[Option<PriceSignal>],
+    ) -> Option<(ResidualSignal, String)> {
+        let mut mix: HashMap<Option<CountryCode>, f64> = HashMap::new();
+        let mut disclosed = 0.0;
+        for (h, s) in holdings.iter().zip(signals) {
+            disclosed += h.weight;
+            let cash = h.asset_class == AssetClass::Cash && h.currency.is_some();
+            if s.is_none() && !cash {
+                *mix.entry(h.country).or_default() += h.weight;
+            }
+        }
+        let undisclosed = (1.0 - disclosed).max(0.0);
+        if undisclosed > 1e-6 {
+            let snap = self.fund.snapshot.as_ref();
+            let mut rest: Vec<(Option<CountryCode>, f64)> = snap
+                .map(|s| {
+                    s.undisclosed_countries()
+                        .into_iter()
+                        .map(|(c, w)| (Some(c), w))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if rest.is_empty() {
+                // Assume the undisclosed part looks like the disclosed one.
+                let mut by: HashMap<Option<CountryCode>, f64> = HashMap::new();
+                for h in holdings
+                    .iter()
+                    .filter(|h| h.asset_class != AssetClass::Cash && h.weight > 0.0)
+                {
+                    *by.entry(h.country).or_default() += h.weight;
+                }
+                let total: f64 = by.values().sum();
+                rest = if total > 0.0 {
+                    by.into_iter().map(|(c, w)| (c, w / total)).collect()
+                } else {
+                    vec![(None, 1.0)]
+                };
+            }
+            for (c, share) in rest {
+                *mix.entry(c).or_default() += undisclosed * share;
+            }
+        }
+        let mut sum = 0.0;
+        let mut covered = 0.0;
+        for (c, w) in mix {
+            if w <= 0.0 {
+                continue;
+            }
+            if let Some((_, s)) = self.best_proxy(prices, c, false)
+                && let Some(r) = self.nav_return_of(prices, &s)
+            {
+                sum += w * r;
+                covered += w;
+            }
+        }
+        (covered > 0.0).then(|| {
+            (
+                ResidualSignal {
+                    nav_return: sum / covered,
+                    quality: COUNTRY_MODEL_QUALITY,
+                },
+                "country proxies".to_owned(),
+            )
+        })
+    }
+
+    /// The estimate at `at` from `prices`. `Ok(None)` while there is nothing
+    /// to estimate from yet.
+    pub fn estimate(&self, prices: &dyn PriceView, at: DateTime<Utc>) -> Result<Option<EstimateView>, String> {
+        let f = self.fund;
+        let empty = Vec::new();
+        let holdings: &[Holding] = f.snapshot.as_ref().map_or(&empty, |s| &s.holdings);
+
+        let mut dropped: Vec<(f64, String, NoSignal)> = Vec::new();
+        let chosen: Vec<Option<Chosen>> = holdings
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                if f.listings[i].is_none() && f.alts[i].is_none() {
+                    return None;
+                }
+                self.choose(prices, i, h)
+                    .inspect_err(|why| {
+                        let s = f.listings[i].as_ref().map(|l| l.symbol.to_string()).unwrap_or_default();
+                        dropped.push((h.weight, s, *why));
+                    })
+                    .ok()
+            })
+            .collect();
+        if tracing::enabled!(tracing::Level::DEBUG) && !dropped.is_empty() {
+            dropped.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+            let total: f64 = dropped.iter().map(|d| d.0).sum();
+            let top: Vec<String> = dropped
+                .iter()
+                .take(12)
+                .map(|(w, s, why)| format!("{s} {:.2}% {why:?}", w * 100.0))
+                .collect();
+            tracing::debug!(fund = %f.spec.isin, n = dropped.len(), weight = total, "mapped but no signal: {}", top.join(", "));
+        }
+        let signals: Vec<Option<PriceSignal>> = chosen.iter().map(|c| c.as_ref().map(|(s, _)| *s)).collect();
+
+        let residual = match f.snapshot {
+            Some(_) => self
+                .regression(prices, MIN_MODEL_R2)
+                .or_else(|| self.country_model(prices, holdings, &signals)),
+            None => match self.regression(prices, 0.0) {
+                Some(r) => Some(r),
+                None if f.model.is_some() => return Ok(None), // proxy prices not in yet
+                None => return Err("no holdings, and no NAV history to fit a proxy model on yet".into()),
+            },
+        };
+
+        let input = EstimateInput {
+            nav_currency: f.spec.nav_currency,
+            base_currency: self.base_currency,
+            hedged: f.spec.hedged,
+            holdings,
+            signals: &signals,
+            weights: None,
+            fx_reference: &self.reference.fx,
+            fx_now: prices.fx(),
+            residual: residual.as_ref().map(|(r, _)| *r),
+        };
+        let est = Estimate::compute(&input).map_err(|e| e.to_string())?;
+        let confidence = Confidence::score(&ConfidenceInputs {
+            coverage: est.coverage,
+            residual_weight: est.residual_weight,
+            residual_quality: residual.as_ref().map_or(0.0, |(r, _)| r.quality),
+            live_share: est.live_share(),
+            holdings_age_days: f.snapshot.as_ref().map(|s| s.age_days(at.date_naive())),
+            tracking_error: None,
+            missing_fx: !est.missing_fx.is_empty(),
+        });
+
+        let contributors = est
+            .top_contributors(TOP_CONTRIBUTORS)
+            .into_iter()
+            .map(|c| ContributorView {
+                name: holdings[c.index].name.clone(),
+                symbol: chosen[c.index]
+                    .as_ref()
+                    .map(|(_, s)| s.to_string())
+                    .or_else(|| f.listings[c.index].as_ref().map(|l| l.symbol.to_string())),
+                weight: c.weight,
+                status: c.status,
+                price_return: c.price_return,
+                fx_return: c.fx_return,
+                contribution: c.contribution,
+            })
+            .collect();
+
+        let mut by_region: BTreeMap<Region, Bucket> = BTreeMap::new();
+        let mut by_currency: BTreeMap<Option<Currency>, Bucket> = BTreeMap::new();
+        for c in &est.contributions {
+            let ccy = signals[c.index].map(|s| s.currency).or(holdings[c.index].currency);
+            for b in [
+                by_region.entry(Region::of(c.country)).or_default(),
+                by_currency.entry(ccy).or_default(),
+            ] {
+                b.weight += c.weight;
+                b.contribution += c.contribution;
+            }
+        }
+
+        Ok(Some(EstimateView {
+            at,
+            nav_return: est.nav_return,
+            base_return: est.base_return,
+            local_return: est.local_return,
+            fx_contribution: est.fx_contribution,
+            nav_to_base_fx: est.nav_to_base_fx,
+            coverage: est.coverage,
+            confidence,
+            contributors,
+            by_status: est.by_status().into_iter().collect(),
+            by_region: by_weight(by_region),
+            by_currency: by_weight(by_currency),
+            missing_fx: est.missing_fx.clone(),
+            residual: residual.map(|(r, method)| ResidualView {
+                weight: est.residual_weight,
+                contribution: est.residual_contribution,
+                nav_return: r.nav_return,
+                method,
+                quality: r.quality,
+            }),
+        }))
+    }
+}
+
+/// The stored form of an estimate.
+pub fn point(view: &EstimateView, ts: DateTime<Utc>, backfilled: bool) -> IntradayPoint {
+    IntradayPoint {
+        ts,
+        nav_return: view.nav_return,
+        base_return: view.base_return,
+        fx_return: view.fx_contribution,
+        coverage: view.coverage,
+        confidence: view.confidence.score,
+        backfilled,
+    }
+}
+
+/// Buckets, largest weight first.
+fn by_weight<K>(m: BTreeMap<K, Bucket>) -> Vec<(K, Bucket)> {
+    let mut v: Vec<_> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.weight.total_cmp(&a.1.weight));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fund::{ProxyModel, Tables};
+    use crate::pricing::LivePrices;
+    use approx::assert_relative_eq;
+    use fondkoll_core::{FxSnapshot, HoldingsSnapshot, LinearModel, SecurityId, SourceKind};
+    use fondkoll_data::resolve::MemoryCache;
+    use fondkoll_data::{Config, Listing, ListingKind, Quote};
+    use std::sync::Arc;
+
+    const R: &str = "2026-12-11T15:00:00Z";
+
+    fn t(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    fn holding(isin: &str, w: f64, country: &str) -> Holding {
+        Holding {
+            id: Some(SecurityId::detect(isin).unwrap()),
+            name: isin.into(),
+            weight: w,
+            currency: Some(Currency::SEK),
+            country: Some(country.parse().unwrap()),
+            asset_class: AssetClass::Equity,
+        }
+    }
+
+    fn listing(s: &str) -> Option<Listing> {
+        Some(Listing {
+            symbol: Symbol::new(s),
+            mic: None,
+            currency: Some(Currency::SEK),
+            kind: ListingKind::Primary,
+        })
+    }
+
+    struct Fixture {
+        cfg: Config,
+        tables: Tables,
+        fund: FundState,
+        reference: ReferenceData,
+        quotes: HashMap<Symbol, (Quote, DateTime<Utc>)>,
+        fx: FxSnapshot,
+    }
+
+    impl Fixture {
+        /// A SEK fund: a Swedish share (A), a Japanese share with an ADR (J),
+        /// an unlisted Japanese share (U) and 20% undisclosed.
+        fn new() -> Self {
+            let cfg = Config::from_toml(
+                r#"
+                base_currency = "SEK"
+                [country_proxies]
+                JP = ["NIY=F", "EWJ"]
+                default = ["ACWI"]
+                [alt_listings]
+                JP3633400001 = "TM"
+                [[fund]]
+                isin = "SE0003299999"
+                name = "Test"
+                nav_currency = "SEK"
+                valuation_point = "16:00 Europe/Stockholm"
+                "#,
+            )
+            .unwrap();
+            let tables = Tables {
+                alt_listings: cfg.alt_listings(),
+                proxies: cfg.country_proxies(),
+            };
+            let mut fund = FundState::new(&cfg, &cfg.funds[0], Arc::new(MemoryCache::default()), Vec::new());
+            fund.set_snapshot(
+                HoldingsSnapshot {
+                    fund: "SE0003299999".parse().unwrap(),
+                    as_of: "2026-11-30".parse().unwrap(),
+                    source: SourceKind::Manual,
+                    source_id: "manual".into(),
+                    holdings: vec![
+                        holding("SE0000115446", 0.4, "SE"),
+                        holding("JP3633400001", 0.3, "JP"),
+                        holding("JP3435000009", 0.1, "JP"),
+                    ],
+                    country_weights: Vec::new(),
+                },
+                &tables,
+            );
+            fund.listings = vec![listing("A.ST"), listing("7203.T"), None];
+            fund.pending.clear();
+            let mut reference = ReferenceData::new();
+            for (s, p) in [
+                ("A.ST", 100.0),
+                ("7203.T", 2000.0),
+                ("TM", 200.0),
+                ("NIY=F", 50_000.0),
+                ("EWJ", 70.0),
+                ("ACWI", 100.0),
+            ] {
+                reference.prices.insert(Symbol::new(s), Some(p));
+            }
+            let mut fx = FxSnapshot::new(Currency::USD);
+            fx.set_pair(Currency::USD, Currency::SEK, 10.0);
+            fx.set_pair(Currency::USD, Currency::JPY, 150.0);
+            reference.fx = fx.clone();
+            Fixture {
+                cfg,
+                tables,
+                fund,
+                reference,
+                quotes: HashMap::new(),
+                fx,
+            }
+        }
+
+        fn quote(&mut self, s: &str, price: f64, ccy: Currency, time: &str) {
+            let q = Quote {
+                symbol: Symbol::new(s),
+                price,
+                currency: Some(ccy),
+                time: t(time),
+            };
+            self.quotes.insert(q.symbol.clone(), (q, t(time)));
+        }
+
+        fn estimate(&self) -> EstimateView {
+            let proxies = self.cfg.country_proxies();
+            let ctx = ModelContext {
+                fund: &self.fund,
+                reference: &self.reference,
+                r: t(R),
+                base_currency: Currency::SEK,
+                proxies: &proxies,
+            };
+            let prices = LivePrices {
+                quotes: &self.quotes,
+                fx: &self.fx,
+            };
+            ctx.estimate(&prices, t("2026-12-11T20:00:00Z")).unwrap().unwrap()
+        }
+    }
+
+    fn status_of(e: &EstimateView, s: SignalStatus) -> f64 {
+        e.by_status.iter().find(|(k, _)| *k == s).map_or(0.0, |(_, b)| b.weight)
+    }
+
+    #[test]
+    fn evening_after_tokyo_close_uses_adr_then_proxy() {
+        let mut fx = Fixture::new();
+        assert!(fx.tables.alt_listings.contains_key(&"JP3633400001".parse().unwrap()));
+        fx.quote("A.ST", 101.0, Currency::SEK, "2026-12-11T16:25:00Z"); // +1%
+        fx.quote("7203.T", 2000.0, Currency::JPY, "2026-12-11T06:00:00Z"); // closed before R
+        fx.quote("TM", 202.0, Currency::USD, "2026-12-11T19:59:00Z"); // ADR +1%
+        fx.quote("NIY=F", 50_500.0, Currency::JPY, "2026-12-11T19:58:00Z"); // +1%
+        fx.quote("EWJ", 70.0, Currency::USD, "2026-12-11T19:59:30Z"); // flat, but newer
+        fx.quote("ACWI", 102.0, Currency::USD, "2026-12-11T19:59:00Z");
+        let e = fx.estimate();
+        assert_relative_eq!(status_of(&e, SignalStatus::Live), 0.4);
+        assert_relative_eq!(status_of(&e, SignalStatus::AltListing), 0.3);
+        assert_relative_eq!(status_of(&e, SignalStatus::Untracked), 0.1);
+        let tm = e
+            .contributors
+            .iter()
+            .find(|c| c.symbol.as_deref() == Some("TM"))
+            .unwrap();
+        assert_eq!(tm.status, SignalStatus::AltListing);
+
+        // Residual = unlisted JP share (0.1, EWJ: most recent JP proxy, flat)
+        // + 20% undisclosed shaped like the disclosed mix (SE 4/8, JP 4/8):
+        // SE has no proxy configured besides the bundled ones.
+        let r = e.residual.as_ref().unwrap();
+        assert_eq!(r.method, "country proxies");
+        assert_relative_eq!(r.weight, 0.3, epsilon = 1e-12);
+    }
+
+    #[test]
+    fn stale_share_without_alt_uses_country_proxy() {
+        let mut fx = Fixture::new();
+        fx.fund.alts = vec![None; 3];
+        fx.quote("A.ST", 100.0, Currency::SEK, "2026-12-11T16:25:00Z");
+        fx.quote("7203.T", 2000.0, Currency::JPY, "2026-12-11T06:00:00Z");
+        fx.quote("NIY=F", 50_500.0, Currency::JPY, "2026-12-11T19:58:00Z");
+        fx.quote("EWJ", 70.0, Currency::USD, "2026-12-11T14:00:00Z"); // not since R
+        let e = fx.estimate();
+        let c = e.contributors.iter().find(|c| c.status == SignalStatus::Proxy).unwrap();
+        assert_eq!(c.symbol.as_deref(), Some("NIY=F"));
+        assert_relative_eq!(c.price_return, 0.01, epsilon = 1e-12);
+        assert_relative_eq!(c.weight, 0.3);
+    }
+
+    #[test]
+    fn regression_replaces_country_model_when_it_fits() {
+        let mut fx = Fixture::new();
+        fx.quote("ACWI", 102.0, Currency::USD, "2026-12-11T19:59:00Z");
+        fx.fund.model = Some(ProxyModel {
+            symbols: vec![Symbol::new("ACWI")],
+            model: LinearModel {
+                intercept: 0.0,
+                betas: vec![0.5],
+                r_squared: 0.9,
+                residual_std: 0.002,
+                n_obs: 200,
+            },
+            last_nav: "2026-12-10".parse().unwrap(),
+        });
+        let e = fx.estimate();
+        let r = e.residual.unwrap();
+        assert_eq!(r.method, "regression on ACWI");
+        assert_relative_eq!(r.nav_return, 0.01, epsilon = 1e-12);
+
+        // Without holdings the regression is the whole estimate.
+        fx.fund.snapshot = None;
+        fx.fund.listings.clear();
+        fx.fund.alts.clear();
+        let e = fx.estimate();
+        assert_relative_eq!(e.nav_return, 0.01, epsilon = 1e-12);
+        assert_relative_eq!(e.coverage, 0.0);
+    }
+}

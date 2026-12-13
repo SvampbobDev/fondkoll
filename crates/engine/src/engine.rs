@@ -2,41 +2,62 @@
 //!
 //! Each step:
 //! 1. makes sure every fund has holdings (store first, then the source chain,
-//!    re-checked daily),
+//!    re-checked daily), looking through holdings that are funds themselves,
 //! 2. resolves the next chunk of holdings to symbols (largest weight first),
-//! 3. fetches reference prices for the fund's last valuation point,
-//! 4. polls latest prices for listings whose market is open (or has closed
+//! 3. fetches official NAVs and fits the whole-fund proxy regression,
+//! 4. fetches reference prices for the fund's last valuation point,
+//! 5. polls latest prices for listings whose market is open (or has closed
 //!    since the last poll) and FX,
-//! 5. computes estimates, stores an intraday point and publishes a snapshot.
+//! 6. once per valuation period, fills the gap in the intraday series since
+//!    the last stored point from historical bars (flagged as backfilled),
+//! 7. computes estimates, stores an intraday point and publishes a snapshot.
 //!
 //! Between steps it sleeps `refresh_seconds` while a relevant market is open,
 //! otherwise until the next market open or valuation point (at most 15 min).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Timelike, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use fondkoll_core::{
-    Confidence, ConfidenceInputs, Currency, Estimate, EstimateInput, FxSnapshot, PriceSignal, SignalStatus, Symbol,
+    Currency, FundSpec, FxSnapshot, HoldingsSnapshot, Isin, LinearModel, NavPoint, RegressionOptions, SecurityId,
+    SignalStatus, Symbol,
 };
-use fondkoll_data::holdings::{FiSwedenConfig, FiSwedenSource, ManualHoldingsSource};
+use fondkoll_data::exchanges::by_yahoo_symbol;
+use fondkoll_data::holdings::{
+    AvanzaHoldingsSource, FiSwedenConfig, FiSwedenSource, ISharesSource, ManualHoldingsSource, SecNportSource,
+};
 use fondkoll_data::http::{BROWSER_USER_AGENT, client};
+use fondkoll_data::nav::{AvanzaNavSource, EodhdNavSource, ManualNavSource, YahooNavSource};
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{
-    AttemptOutcome, Config, FxSource, HoldingsChain, Interval, IntradayPoint, MarketCalendar, QuoteSource, Store,
-    SymbolResolver, TimeRange, TomlCalendar, YahooSource,
+    AttemptOutcome, Config, FundQuery, FxSource, HoldingsChain, Interval, MarketCalendar, NavChain, PriceHistory,
+    QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar, YahooSource,
 };
-use fondkoll_data::{PriceHistory, Quote};
+use fondkoll_data::{Quote, avanza::AvanzaClient};
 
-use crate::fund::{FundState, RESOLVE_CHUNK};
-use crate::pricing::{self, SignalInput};
-use crate::view::{ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, Region, Snapshot};
+use crate::fund::{FundState, ProxyModel, RESOLVE_CHUNK, Tables};
+use crate::model::{self, MIN_MODEL_R2, ModelContext};
+use crate::pricing::{self, HistoricalPrices, LivePrices, ReferenceData};
+use crate::view::{EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot};
 
 /// How often holdings sources are asked for a newer snapshot.
 const HOLDINGS_RECHECK: TimeDelta = TimeDelta::hours(24);
 /// Retry delay after a failed holdings fetch.
 const HOLDINGS_RETRY: TimeDelta = TimeDelta::hours(1);
+/// How deep funds held by funds are looked through.
+const LOOK_THROUGH_DEPTH: usize = 3;
+/// NAVs are fetched this often once the latest one is in…
+const NAV_RECHECK: TimeDelta = TimeDelta::hours(24);
+/// …and this often while waiting for it.
+const NAV_RETRY: TimeDelta = TimeDelta::hours(1);
+/// NAV history kept for the proxy regression.
+const NAV_HISTORY_DAYS: i64 = 400;
+/// Daily NAV returns needed to fit a proxy regression.
+const MIN_MODEL_OBS: usize = 30;
+/// Returns beyond this are left out of the regression (splits, data errors).
+const MAX_DAILY_RETURN: f64 = 0.25;
 /// A closed market is polled once more this long after its close, to catch
 /// closing auctions.
 const AFTER_CLOSE_GRACE: TimeDelta = TimeDelta::minutes(20);
@@ -45,12 +66,15 @@ const REFERENCE_RETENTION: TimeDelta = TimeDelta::days(14);
 /// Longest sleep while nothing is open.
 const MAX_IDLE: TimeDelta = TimeDelta::minutes(15);
 const MAX_ERRORS: usize = 8;
-const TOP_CONTRIBUTORS: usize = 15;
+
+/// Holdings source ids the engine handles itself rather than the chain.
+const ENGINE_HOLDINGS: &[&str] = &["proxy"];
 
 /// Concrete data sources built from the config.
 pub struct Sources {
     pub store: Arc<Store>,
     pub holdings: HoldingsChain,
+    pub navs: NavChain,
     pub resolvers: Vec<Arc<dyn SymbolResolver>>,
     pub quotes: Arc<dyn QuoteSource>,
     pub fx: Arc<dyn FxSource>,
@@ -61,6 +85,7 @@ impl std::fmt::Debug for Sources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Sources")
             .field("holdings", &self.holdings.source_ids())
+            .field("navs", &self.navs.source_ids())
             .finish_non_exhaustive()
     }
 }
@@ -79,13 +104,29 @@ impl Sources {
         };
         let creds = cfg.credentials();
         let yahoo = Arc::new(YahooSource::new(http.clone()));
+        let avanza = Arc::new(AvanzaClient::new(http.clone()));
+        let mut navs = NavChain::new()
+            .with(Arc::new(AvanzaNavSource::new(avanza.clone())))
+            .with(Arc::new(YahooNavSource::new(yahoo.clone())))
+            .with(Arc::new(ManualNavSource::new(cfg.navs_dir())));
+        if let Some(key) = creds.eodhd_key {
+            navs = navs.with(Arc::new(EodhdNavSource::new(http.clone(), key)));
+        }
         Ok(Sources {
             holdings: HoldingsChain::new()
                 .with(Arc::new(FiSwedenSource::new(
                     http.clone(),
                     FiSwedenConfig::new(data_dir.join("cache")),
                 )))
-                .with(Arc::new(ManualHoldingsSource::new(cfg.holdings_dir()))),
+                .with(Arc::new(SecNportSource::new(
+                    http.clone(),
+                    creds.sec_user_agent.map(|s| s.expose().to_owned()),
+                    data_dir.join("cache"),
+                )))
+                .with(Arc::new(ISharesSource::new(http.clone())))
+                .with(Arc::new(ManualHoldingsSource::new(cfg.holdings_dir())))
+                .with(Arc::new(AvanzaHoldingsSource::new(avanza))),
+            navs,
             resolvers: vec![
                 Arc::new(YahooSearchResolver::new(http.clone())),
                 Arc::new(OpenFigiResolver::new(
@@ -104,24 +145,6 @@ impl Sources {
 /// Listings (with exchange) and currencies needed at one reference instant.
 type Needs = (HashMap<Symbol, Option<String>>, HashSet<Currency>);
 
-/// Reference data for one valuation instant, shared by funds that use it.
-#[derive(Debug)]
-struct ReferenceData {
-    prices: HashMap<Symbol, Option<f64>>,
-    fx: FxSnapshot,
-    fx_tried: HashSet<Currency>,
-}
-
-impl ReferenceData {
-    fn new() -> Self {
-        ReferenceData {
-            prices: HashMap::new(),
-            fx: FxSnapshot::new(Currency::USD),
-            fx_tried: HashSet::new(),
-        }
-    }
-}
-
 /// Result of one step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepOutcome {
@@ -132,11 +155,14 @@ pub struct StepOutcome {
 pub struct Engine {
     cfg: Config,
     sources: Sources,
+    tables: Tables,
     funds: Vec<FundState>,
     /// Latest quote per symbol and when it was fetched.
     quotes: HashMap<Symbol, (Quote, DateTime<Utc>)>,
     fx_now: FxSnapshot,
     references: HashMap<DateTime<Utc>, ReferenceData>,
+    /// Fund ISINs no holdings source covered, and when that was found.
+    no_underlying: HashMap<Isin, DateTime<Utc>>,
     status: EngineStatus,
 }
 
@@ -156,13 +182,19 @@ impl Engine {
             .iter()
             .map(|f| FundState::new(&cfg, f, cache.clone(), sources.resolvers.clone()))
             .collect();
+        let tables = Tables {
+            alt_listings: cfg.alt_listings(),
+            proxies: cfg.country_proxies(),
+        };
         Engine {
             cfg,
             sources,
+            tables,
             funds,
             quotes: HashMap::new(),
             fx_now: FxSnapshot::new(Currency::USD),
             references: HashMap::new(),
+            no_underlying: HashMap::new(),
             status: EngineStatus::default(),
         }
     }
@@ -189,8 +221,11 @@ impl Engine {
     pub async fn step(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> StepOutcome {
         self.ensure_holdings(now, publish).await;
         let more_work = self.resolve_some(publish).await;
+        self.update_navs(now, publish).await;
+        self.fit_models(now, publish).await;
         self.update_references(now, publish).await;
         self.poll_prices(now, publish).await;
+        self.backfill(now, publish).await;
         self.compute_estimates(now);
         self.status.activity = None;
         self.status.last_update = Some(now);
@@ -206,7 +241,8 @@ impl Engine {
             if self.funds[i].snapshot.is_none() {
                 match self.sources.store.latest_holdings(&isin, None) {
                     Ok(Some((snap, fetched))) => {
-                        self.funds[i].set_snapshot(snap);
+                        let snap = self.look_through(snap, now, publish).await;
+                        self.funds[i].set_snapshot(snap, &self.tables);
                         self.funds[i].holdings_checked = Some(fetched);
                     }
                     Ok(None) => {}
@@ -221,27 +257,35 @@ impl Engine {
             }
             let name = self.funds[i].spec.name.clone();
             self.set_activity(Some(format!("Fetching holdings for {name}")), publish);
-            let order = self.cfg.holdings_order(&self.funds[i].cfg).to_vec();
+            let order: Vec<String> = self
+                .cfg
+                .holdings_order(&self.funds[i].cfg)
+                .iter()
+                .filter(|s| !ENGINE_HOLDINGS.contains(&s.as_str()))
+                .cloned()
+                .collect();
             let query = self.funds[i].cfg.query();
             let result = self.sources.holdings.fetch(&query, &order).await;
-            let fund = &mut self.funds[i];
             match result.snapshot {
                 Some(snap) => {
+                    if let Err(e) = self.sources.store.put_holdings(&snap) {
+                        tracing::warn!("database: {e}");
+                    }
+                    let fund = &mut self.funds[i];
                     fund.holdings_checked = Some(now);
                     fund.problem = None;
                     let changed = fund
                         .snapshot
                         .as_ref()
                         .is_none_or(|s| s.as_of != snap.as_of || s.source_id != snap.source_id);
-                    if let Err(e) = self.sources.store.put_holdings(&snap) {
-                        tracing::warn!("database: {e}");
-                    }
                     if changed {
                         tracing::info!(fund = %isin, source = %snap.source_id, as_of = %snap.as_of, n = snap.holdings.len(), "new holdings");
-                        fund.set_snapshot(snap);
+                        let snap = self.look_through(snap, now, publish).await;
+                        self.funds[i].set_snapshot(snap, &self.tables);
                     }
                 }
                 None => {
+                    let fund = &mut self.funds[i];
                     fund.holdings_checked = Some(now - HOLDINGS_RECHECK + HOLDINGS_RETRY);
                     let tried: Vec<String> = result
                         .attempts
@@ -249,16 +293,110 @@ impl Engine {
                         .map(|a| match &a.outcome {
                             AttemptOutcome::Failed(e) => format!("{}: {e}", a.source_id),
                             AttemptOutcome::NotCovered => format!("{}: not covered", a.source_id),
-                            AttemptOutcome::UnknownSource => format!("{}: not available yet", a.source_id),
+                            AttemptOutcome::UnknownSource => format!("{}: unknown source", a.source_id),
                             AttemptOutcome::Found { .. } => a.source_id.clone(),
                         })
                         .collect();
                     if fund.snapshot.is_none() {
                         fund.problem = Some(format!("No holdings found ({})", tried.join("; ")));
                     }
+                    // Funds estimated from proxies alone need no holdings.
+                    let proxy_only = self.cfg.holdings_order(&fund.cfg).iter().any(|s| s == "proxy");
                     let msg = format!("holdings for {name}: {}", tried.join("; "));
-                    self.error(msg);
+                    if proxy_only {
+                        tracing::info!("{msg}");
+                    } else {
+                        self.error(msg);
+                    }
                 }
+            }
+        }
+    }
+
+    /// Replace holdings that are funds with their own holdings, where a
+    /// source covers them.
+    async fn look_through(
+        &mut self,
+        snap: HoldingsSnapshot,
+        now: DateTime<Utc>,
+        publish: &dyn Fn(Arc<Snapshot>),
+    ) -> HoldingsSnapshot {
+        let mut frontier = FundState::fund_holdings(&snap);
+        if frontier.is_empty() {
+            return snap;
+        }
+        let mut known: HashMap<SecurityId, HoldingsSnapshot> = HashMap::new();
+        for _ in 0..LOOK_THROUGH_DEPTH {
+            let mut next = Vec::new();
+            for isin in frontier {
+                let id = SecurityId::Isin(isin);
+                if isin == snap.fund || known.contains_key(&id) {
+                    continue;
+                }
+                self.set_activity(Some(format!("Looking through fund holding {isin}")), publish);
+                if let Some(u) = self.underlying(isin, now).await {
+                    next.extend(FundState::fund_holdings(&u));
+                    known.insert(id, u);
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        if known.is_empty() {
+            return snap;
+        }
+        let flat = fondkoll_core::holding::look_through(&snap, |id| known.get(id).cloned(), LOOK_THROUGH_DEPTH);
+        tracing::info!(fund = %snap.fund, funds = known.len(), before = snap.holdings.len(), after = flat.len(), "looked through fund holdings");
+        HoldingsSnapshot {
+            holdings: flat.into_iter().map(|l| l.holding).collect(),
+            ..snap
+        }
+    }
+
+    /// Holdings of a fund held by a fund: stored if recent, else from the
+    /// default source chain.
+    async fn underlying(&mut self, isin: Isin, now: DateTime<Utc>) -> Option<HoldingsSnapshot> {
+        if self
+            .no_underlying
+            .get(&isin)
+            .is_some_and(|t| now - *t < HOLDINGS_RECHECK)
+        {
+            return None;
+        }
+        let stored = self.sources.store.latest_holdings(&isin, None).ok().flatten();
+        if let Some((s, fetched)) = &stored
+            && now - *fetched < HOLDINGS_RECHECK
+        {
+            return Some(s.clone());
+        }
+        let order: Vec<String> = self
+            .cfg
+            .defaults
+            .holdings
+            .iter()
+            .filter(|s| !ENGINE_HOLDINGS.contains(&s.as_str()))
+            .cloned()
+            .collect();
+        match self
+            .sources
+            .holdings
+            .fetch(&FundQuery::isin(isin), &order)
+            .await
+            .snapshot
+        {
+            Some(s) => {
+                if let Err(e) = self.sources.store.put_holdings(&s) {
+                    tracing::warn!("database: {e}");
+                }
+                Some(s)
+            }
+            None => {
+                if stored.is_none() {
+                    self.no_underlying.insert(isin, now);
+                }
+                stored.map(|(s, _)| s)
             }
         }
     }
@@ -295,6 +433,141 @@ impl Engine {
         self.funds.iter().any(|f| !f.pending.is_empty())
     }
 
+    // ---------------------------------------------------------------- NAVs and models
+
+    async fn update_navs(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        for i in 0..self.funds.len() {
+            let isin = self.funds[i].spec.isin;
+            if self.funds[i].last_nav.is_none() {
+                self.funds[i].last_nav = self.stored_nav(&isin, today, None);
+            }
+            let f = &self.funds[i];
+            let (r, _) = f.valuation_window(&self.sources.calendar, now);
+            let latest = f.last_nav.as_ref().map(|n| n.date);
+            let up_to_date = match (latest, r) {
+                (Some(d), Some(r)) => f.spec.valuation.instant_on(d) >= r,
+                _ => false,
+            };
+            let wait = if up_to_date { NAV_RECHECK } else { NAV_RETRY };
+            if f.nav_checked.is_some_and(|t| now - t < wait) {
+                continue;
+            }
+            let since = latest.map_or(today - TimeDelta::days(NAV_HISTORY_DAYS), |d| d - TimeDelta::days(10));
+            let order = self.cfg.nav_order(&f.cfg).to_vec();
+            let query = f.cfg.query();
+            let name = f.spec.name.clone();
+            let first = f.nav_checked.is_none();
+            self.set_activity(Some(format!("Fetching NAVs for {name}")), publish);
+            let result = self.sources.navs.fetch(&query, &order, since).await;
+            self.funds[i].nav_checked = Some(now);
+            match result.source_id {
+                Some(source) => {
+                    if let Err(e) = self.sources.store.put_navs(&isin, &source, &result.navs) {
+                        tracing::warn!("database: {e}");
+                    }
+                    let nav = self.stored_nav(&isin, today, Some(source));
+                    if let Some(n) = &nav
+                        && latest != Some(n.date)
+                    {
+                        tracing::info!(fund = %isin, date = %n.date, value = n.value, "new NAV");
+                    }
+                    self.funds[i].last_nav = nav;
+                }
+                None if first => {
+                    let tried: Vec<String> = result
+                        .attempts
+                        .iter()
+                        .map(|a| match &a.outcome {
+                            AttemptOutcome::Failed(e) => format!("{}: {e}", a.source_id),
+                            AttemptOutcome::NotCovered => format!("{}: not covered", a.source_id),
+                            AttemptOutcome::UnknownSource => format!("{}: not configured", a.source_id),
+                            AttemptOutcome::Found { .. } => a.source_id.clone(),
+                        })
+                        .collect();
+                    tracing::info!(fund = %isin, "no NAV source: {}", tried.join("; "));
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// The latest stored NAV and its change against the one before.
+    fn stored_nav(&self, isin: &Isin, today: NaiveDate, source_id: Option<String>) -> Option<NavInfo> {
+        let navs = self
+            .sources
+            .store
+            .navs(isin, today - TimeDelta::days(30))
+            .inspect_err(|e| tracing::warn!("database: {e}"))
+            .ok()?;
+        let last = navs.last()?;
+        let prev = navs.len().checked_sub(2).map(|k| &navs[k]);
+        Some(NavInfo {
+            date: last.date,
+            value: last.value,
+            currency: last.currency,
+            source_id,
+            change: prev.filter(|p| p.value > 0.0).map(|p| last.value / p.value - 1.0),
+        })
+    }
+
+    /// Fit the whole-fund regression on proxies for funds with NAV history,
+    /// daily and whenever a new NAV arrives.
+    async fn fit_models(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        for i in 0..self.funds.len() {
+            let f = &self.funds[i];
+            let Some(last_nav) = f.last_nav.as_ref().map(|n| n.date) else {
+                continue;
+            };
+            let stale_model = f.model.as_ref().is_none_or(|m| m.last_nav < last_nav);
+            let due = match f.model_checked {
+                None => true,
+                Some(t) => now - t >= NAV_RECHECK || (stale_model && now - t >= NAV_RETRY),
+            };
+            if !due {
+                continue;
+            }
+            let isin = f.spec.isin;
+            let symbols = f.regression_symbols(&self.tables);
+            let spec = f.spec.clone();
+            self.funds[i].model_checked = Some(now);
+            // Only NAVs dated on valuation days: drops weekly or otherwise
+            // resampled points a source may have served.
+            let navs = self
+                .sources
+                .store
+                .navs(&isin, today - TimeDelta::days(NAV_HISTORY_DAYS))
+                .map(|n| -> Vec<NavPoint> {
+                    let f = &self.funds[i];
+                    n.into_iter()
+                        .filter(|p| f.is_valuation_day(&self.sources.calendar, p.date))
+                        .collect()
+                });
+            let navs = match navs {
+                Ok(n) if n.len() > MIN_MODEL_OBS && !symbols.is_empty() => n,
+                Ok(_) => continue,
+                Err(e) => {
+                    tracing::warn!("database: {e}");
+                    continue;
+                }
+            };
+            self.set_activity(Some(format!("Fitting proxy model for {}", spec.name)), publish);
+            match fit_model(&self.sources, &spec, &symbols, &navs, now).await {
+                Ok(Some(model)) => {
+                    tracing::info!(fund = %isin, r2 = model.r_squared, n = model.n_obs, betas = ?model.betas, "fitted proxy model");
+                    self.funds[i].model = Some(ProxyModel {
+                        symbols,
+                        model,
+                        last_nav,
+                    });
+                }
+                Ok(None) => tracing::info!(fund = %isin, "too little overlapping history for a proxy model"),
+                Err(e) => self.error(format!("proxy model for {}: {e}", spec.name)),
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- reference prices
 
     async fn update_references(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
@@ -305,7 +578,7 @@ impl Engine {
                 continue;
             };
             let entry = wanted.entry(r).or_default();
-            entry.0.extend(f.symbols());
+            entry.0.extend(f.symbols(&self.tables));
             entry.1.extend(self.fund_currencies(f));
         }
         self.references.retain(|r, _| wanted.contains_key(r));
@@ -394,10 +667,12 @@ impl Engine {
         if let Some(s) = &f.snapshot {
             out.extend(s.holdings.iter().filter_map(|h| h.currency));
         }
-        for l in f.listings.iter().flatten() {
-            out.extend(l.currency);
-            if let Some((q, _)) = self.quotes.get(&l.symbol) {
+        out.extend(f.listings.iter().flatten().filter_map(|l| l.currency));
+        for s in f.symbols(&self.tables).keys() {
+            if let Some((q, _)) = self.quotes.get(s) {
                 out.extend(q.currency);
+            } else if let Some(e) = by_yahoo_symbol(s.as_str()) {
+                out.insert(e.currency());
             }
         }
         out
@@ -427,7 +702,7 @@ impl Engine {
         let mut symbols: HashMap<Symbol, Option<String>> = HashMap::new();
         let mut currencies: HashSet<Currency> = HashSet::new();
         for f in &self.funds {
-            symbols.extend(f.symbols());
+            symbols.extend(f.symbols(&self.tables));
             currencies.extend(self.fund_currencies(f));
         }
         let due: Vec<Symbol> = symbols
@@ -465,32 +740,62 @@ impl Engine {
 
     // ---------------------------------------------------------------- estimates
 
+    /// Whether a fund has what an estimate needs: holdings fully looked up,
+    /// or a proxy model.
+    fn ready(f: &FundState) -> bool {
+        f.pending.is_empty() && (f.snapshot.is_some() || f.model.is_some())
+    }
+
+    fn context(&self, i: usize, now: DateTime<Utc>) -> Result<Option<ModelContext<'_>>, String> {
+        let f = &self.funds[i];
+        let (Some(r), _) = f.valuation_window(&self.sources.calendar, now) else {
+            return Err("no valuation point in the last 30 days".into());
+        };
+        let Some(reference) = self.references.get(&r) else {
+            return Ok(None);
+        };
+        Ok(Some(ModelContext {
+            fund: f,
+            reference,
+            r,
+            base_currency: self.cfg.base_currency,
+            proxies: &self.tables.proxies,
+        }))
+    }
+
     fn compute_estimates(&mut self, now: DateTime<Utc>) {
         for i in 0..self.funds.len() {
-            let result = self.estimate_fund(i, now);
+            let f = &self.funds[i];
+            if f.snapshot.is_none() && f.model.is_none() {
+                continue;
+            }
+            let result = self.context(i, now).and_then(|ctx| match ctx {
+                Some(ctx) => ctx.estimate(
+                    &LivePrices {
+                        quotes: &self.quotes,
+                        fx: &self.fx_now,
+                    },
+                    now,
+                ),
+                None => Ok(None),
+            });
+            let ready = Self::ready(&self.funds[i]);
             let f = &mut self.funds[i];
             match result {
                 Ok(Some(view)) => {
-                    let point = IntradayPoint {
-                        ts: now.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(now),
-                        nav_return: view.nav_return,
-                        base_return: view.base_return,
-                        fx_return: view.fx_contribution,
-                        coverage: view.coverage,
-                        confidence: view.confidence.score,
-                        backfilled: false,
-                    };
+                    let ts = now.with_second(0).and_then(|t| t.with_nanosecond(0)).unwrap_or(now);
                     // Partial estimates (symbols still being looked up) are shown
                     // but not kept in the series.
-                    if f.pending.is_empty()
-                        && let Err(e) = self.sources.store.put_intraday(&f.spec.isin, &[point])
+                    if ready
+                        && let Err(e) = self
+                            .sources
+                            .store
+                            .put_intraday(&f.spec.isin, &[model::point(&view, ts, false)])
                     {
                         tracing::warn!("database: {e}");
                     }
                     f.estimate = Some(view);
-                    if f.snapshot.is_some() {
-                        f.problem = None;
-                    }
+                    f.problem = None;
                 }
                 Ok(None) => {}
                 Err(e) => f.problem = Some(e),
@@ -498,112 +803,155 @@ impl Engine {
         }
     }
 
-    fn estimate_fund(&self, i: usize, now: DateTime<Utc>) -> Result<Option<EstimateView>, String> {
-        let f = &self.funds[i];
-        let Some(snap) = &f.snapshot else { return Ok(None) };
-        let (Some(r), _) = f.valuation_window(&self.sources.calendar, now) else {
-            return Err("no valuation point in the last 30 days".into());
-        };
-        let Some(reference) = self.references.get(&r) else {
-            return Ok(None);
-        };
+    // ---------------------------------------------------------------- backfill
 
-        let mut dropped: Vec<(f64, String, pricing::NoSignal)> = Vec::new();
-        let signals: Vec<Option<PriceSignal>> = f
-            .listings
-            .iter()
-            .zip(&snap.holdings)
-            .map(|(l, h)| {
-                let l = l.as_ref()?;
-                let quote = self.quotes.get(&l.symbol).map(|(q, _)| q);
-                pricing::signal(SignalInput {
-                    quote,
-                    reference_price: reference.prices.get(&l.symbol).copied().flatten(),
-                    reference_time: r,
-                    listing_currency: l.currency,
-                })
-                .inspect_err(|why| dropped.push((h.weight, l.symbol.to_string(), *why)))
-                .ok()
-            })
-            .collect();
-        if tracing::enabled!(tracing::Level::DEBUG) && !dropped.is_empty() {
-            dropped.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
-            let total: f64 = dropped.iter().map(|d| d.0).sum();
-            let top: Vec<String> = dropped
-                .iter()
-                .take(12)
-                .map(|(w, s, why)| format!("{s} {:.2}% {why:?}", w * 100.0))
+    /// Fill the gaps in each fund's intraday series since the valuation point
+    /// (before the first stored point, between points, after the last one)
+    /// from 5-minute bars, falling back
+    /// to hourly bars for symbols without intraday data. Runs once per
+    /// valuation period, after symbols and reference prices are complete.
+    async fn backfill(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let min_gap = TimeDelta::seconds(3 * self.cfg.refresh_seconds as i64).max(TimeDelta::minutes(10));
+        let mut jobs: Vec<(usize, Vec<Gap>)> = Vec::new();
+        for i in 0..self.funds.len() {
+            let f = &self.funds[i];
+            if !Self::ready(f) {
+                continue;
+            }
+            let (Some(r), _) = f.valuation_window(&self.sources.calendar, now) else {
+                continue;
+            };
+            if f.backfilled_for == Some(r) {
+                continue;
+            }
+            let Some(reference) = self.references.get(&r) else {
+                continue;
+            };
+            if f.symbols(&self.tables)
+                .keys()
+                .any(|s| !reference.prices.contains_key(s))
+            {
+                continue; // reference prices still coming
+            }
+            let stored: Vec<DateTime<Utc>> = self
+                .sources
+                .store
+                .intraday(&f.spec.isin, TimeRange { start: r, end: now })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.ts)
                 .collect();
-            tracing::debug!(fund = %f.spec.isin, n = dropped.len(), weight = total, "mapped but no signal: {}", top.join(", "));
+            // Only gaps during which one of the fund's markets traded.
+            let cal = &self.sources.calendar;
+            let mics: Vec<String> = f
+                .symbols(&self.tables)
+                .into_values()
+                .flatten()
+                .filter(|m| cal.market(m).is_some())
+                .collect();
+            let traded = |(a, b): &Gap| {
+                mics.is_empty()
+                    || mics
+                        .iter()
+                        .any(|m| cal.is_open(m, *a) || cal.next_open(m, *a).is_some_and(|o| o < *b))
+            };
+            let gaps: Vec<Gap> = gaps(r, &stored, now, min_gap).into_iter().filter(traded).collect();
+            self.funds[i].backfilled_for = Some(r);
+            if !gaps.is_empty() {
+                jobs.push((i, gaps));
+            }
         }
-
-        let input = EstimateInput {
-            nav_currency: f.spec.nav_currency,
-            base_currency: self.cfg.base_currency,
-            hedged: f.spec.hedged,
-            holdings: &snap.holdings,
-            signals: &signals,
-            weights: None,
-            fx_reference: &reference.fx,
-            fx_now: &self.fx_now,
-            residual: None,
+        let Some(earliest) = jobs.iter().filter_map(|(_, g)| g.first().map(|g| g.0)).min() else {
+            return;
         };
-        let est = Estimate::compute(&input).map_err(|e| e.to_string())?;
-        let confidence = Confidence::score(&ConfidenceInputs {
-            coverage: est.coverage,
-            residual_weight: est.residual_weight,
-            residual_quality: 0.0,
-            live_share: est.live_share(),
-            holdings_age_days: Some(snap.age_days(now.date_naive())),
-            tracking_error: None,
-            missing_fx: !est.missing_fx.is_empty(),
-        });
 
-        let contributors = est
-            .top_contributors(TOP_CONTRIBUTORS)
-            .into_iter()
-            .map(|c| {
-                let h = &snap.holdings[c.index];
-                ContributorView {
-                    name: h.name.clone(),
-                    symbol: f.listings[c.index].as_ref().map(|l| l.symbol.to_string()),
-                    weight: c.weight,
-                    status: c.status,
-                    price_return: c.price_return,
-                    fx_return: c.fx_return,
-                    contribution: c.contribution,
-                }
-            })
+        let mut symbols: HashSet<Symbol> = HashSet::new();
+        let mut currencies: HashSet<Currency> = HashSet::new();
+        for &(i, _) in &jobs {
+            symbols.extend(self.funds[i].symbols(&self.tables).into_keys());
+            currencies.extend(self.fund_currencies(&self.funds[i]));
+        }
+        let fx_symbols: Vec<Symbol> = currencies
+            .iter()
+            .filter(|c| **c != Currency::USD)
+            .map(|c| fx_symbol(Currency::USD, *c))
             .collect();
-
-        let mut by_region: BTreeMap<Region, fondkoll_core::Bucket> = BTreeMap::new();
-        let mut by_currency: BTreeMap<Option<Currency>, fondkoll_core::Bucket> = BTreeMap::new();
-        for c in &est.contributions {
-            let ccy = signals[c.index].map(|s| s.currency).or(snap.holdings[c.index].currency);
-            for b in [
-                by_region.entry(Region::of(c.country)).or_default(),
-                by_currency.entry(ccy).or_default(),
-            ] {
-                b.weight += c.weight;
-                b.contribution += c.contribution;
+        let list: Vec<Symbol> = symbols.iter().cloned().chain(fx_symbols).collect();
+        let days = u32::try_from((now - earliest).num_days() + 2).unwrap_or(7);
+        self.set_activity(
+            Some(format!(
+                "Backfilling estimates since {} ({} symbols)",
+                earliest.format("%Y-%m-%d %H:%M UTC"),
+                list.len()
+            )),
+            publish,
+        );
+        let mut bars: HashMap<Symbol, PriceHistory> = HashMap::new();
+        match self.sources.quotes.recent(&list, days, Interval::M5).await {
+            Ok(hs) => bars.extend(
+                hs.into_iter()
+                    .filter(|h| !h.bars.is_empty())
+                    .map(|h| (h.symbol.clone(), h)),
+            ),
+            Err(e) => {
+                self.error(format!("backfill: {e}"));
+                return;
+            }
+        }
+        let missing: Vec<Symbol> = list.iter().filter(|s| !bars.contains_key(*s)).cloned().collect();
+        if !missing.is_empty() {
+            match self.sources.quotes.recent(&missing, days, Interval::H1).await {
+                Ok(hs) => bars.extend(
+                    hs.into_iter()
+                        .filter(|h| !h.bars.is_empty())
+                        .map(|h| (h.symbol.clone(), h)),
+                ),
+                Err(e) => tracing::warn!("backfill (hourly): {e}"),
             }
         }
 
-        Ok(Some(EstimateView {
-            at: now,
-            nav_return: est.nav_return,
-            base_return: est.base_return,
-            local_return: est.local_return,
-            fx_contribution: est.fx_contribution,
-            nav_to_base_fx: est.nav_to_base_fx,
-            coverage: est.coverage,
-            confidence,
-            contributors,
-            by_status: est.by_status().into_iter().collect(),
-            by_region: by_weight(by_region),
-            by_currency: by_weight(by_currency),
-            missing_fx: est.missing_fx.clone(),
-        }))
+        for (i, gaps) in jobs {
+            let f = &self.funds[i];
+            // Estimate at each bar end of the fund's own listings (or its
+            // proxies, for a fund without holdings).
+            let own: Vec<&Symbol> = match &f.snapshot {
+                Some(_) => f
+                    .listings
+                    .iter()
+                    .flatten()
+                    .map(|l| &l.symbol)
+                    .chain(f.alts.iter().flatten())
+                    .collect(),
+                None => f.model.iter().flat_map(|m| &m.symbols).collect(),
+            };
+            let mut times: BTreeSet<DateTime<Utc>> = BTreeSet::new();
+            for s in own {
+                if let Some(h) = bars.get(s).filter(|h| h.interval == Interval::M5) {
+                    let step = TimeDelta::from_std(h.interval.duration()).unwrap_or_default();
+                    times.extend(
+                        h.bars
+                            .iter()
+                            .map(|b| b.ts + step)
+                            .filter(|t| gaps.iter().any(|(a, b)| t > a && t < b)),
+                    );
+                }
+            }
+            let currencies = self.fund_currencies(f);
+            let mut points = Vec::new();
+            if let Ok(Some(ctx)) = self.context(i, now) {
+                for t in times {
+                    let prices = HistoricalPrices::new(&bars, t, &currencies);
+                    if let Ok(Some(view)) = ctx.estimate(&prices, t) {
+                        points.push(model::point(&view, t, true));
+                    }
+                }
+            }
+            let isin = f.spec.isin;
+            tracing::info!(fund = %isin, gaps = gaps.len(), n = points.len(), "backfilled intraday estimates");
+            if let Err(e) = self.sources.store.put_intraday(&isin, &points) {
+                tracing::warn!("database: {e}");
+            }
+        }
     }
 
     // ---------------------------------------------------------------- scheduling
@@ -611,7 +959,7 @@ impl Engine {
     fn relevant_mics(&self) -> HashSet<String> {
         self.funds
             .iter()
-            .flat_map(|f| f.listings.iter().flatten().filter_map(|l| l.mic.clone()))
+            .flat_map(|f| f.symbols(&self.tables).into_values().flatten())
             .filter(|m| self.sources.calendar.market(m).is_some())
             .collect()
     }
@@ -665,6 +1013,10 @@ impl Engine {
                         .unwrap_or_default(),
                     None => Vec::new(),
                 };
+                let model_used = f
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| f.snapshot.is_none() || m.model.r_squared >= MIN_MODEL_R2);
                 FundView {
                     isin: f.spec.isin,
                     name: f.spec.name.clone(),
@@ -685,6 +1037,14 @@ impl Engine {
                     estimate: f.estimate.clone(),
                     series,
                     problem: f.problem.clone(),
+                    last_nav: f.last_nav.clone(),
+                    model: f.model.as_ref().map(|m| ModelInfo {
+                        symbols: m.symbols.iter().map(Symbol::to_string).collect(),
+                        betas: m.model.betas.clone(),
+                        r_squared: m.model.r_squared,
+                        n_obs: m.model.n_obs,
+                        used: model_used,
+                    }),
                 }
             })
             .collect();
@@ -769,16 +1129,113 @@ async fn fetch_reference(
     Ok((prices, fx))
 }
 
+/// Fit daily NAV returns on proxy returns, both measured between the fund's
+/// valuation instants and in the NAV currency. `None` if there are too few
+/// usable days.
+async fn fit_model(
+    sources: &Sources,
+    spec: &FundSpec,
+    symbols: &[Symbol],
+    navs: &[NavPoint],
+    now: DateTime<Utc>,
+) -> fondkoll_data::Result<Option<LinearModel>> {
+    let Some(first) = navs.first() else { return Ok(None) };
+    // Yahoo serves hourly bars for about two years.
+    let days = u32::try_from((now.date_naive() - first.date).num_days() + 5)
+        .unwrap_or(400)
+        .min(720);
+    let proxies: HashMap<Symbol, PriceHistory> = sources
+        .quotes
+        .recent(symbols, days, Interval::H1)
+        .await?
+        .into_iter()
+        .map(|h| (h.symbol.clone(), h))
+        .collect();
+    let nav_ccy = spec.nav_currency;
+    let mut ccys: HashSet<Currency> = proxies.values().filter_map(|h| h.currency).collect();
+    ccys.insert(nav_ccy);
+    ccys.remove(&Currency::USD);
+    let fx_list: Vec<Symbol> = ccys.iter().map(|c| fx_symbol(Currency::USD, *c)).collect();
+    let fx: HashMap<Symbol, PriceHistory> = if fx_list.is_empty() || spec.hedged {
+        HashMap::new()
+    } else {
+        sources
+            .quotes
+            .recent(&fx_list, days, Interval::H1)
+            .await?
+            .into_iter()
+            .map(|h| (h.symbol.clone(), h))
+            .collect()
+    };
+    let usd_to = |c: Currency, t: DateTime<Utc>| -> Option<f64> {
+        if c == Currency::USD {
+            return Some(1.0);
+        }
+        pricing::price_at(fx.get(&fx_symbol(Currency::USD, c))?, t)
+    };
+    // Value of one unit of `c` in the NAV currency at `t`.
+    let to_nav = |c: Currency, t: DateTime<Utc>| -> Option<f64> {
+        if spec.hedged || c == nav_ccy {
+            return Some(1.0);
+        }
+        Some(usd_to(nav_ccy, t)? / usd_to(c, t)?)
+    };
+
+    let mut y = Vec::new();
+    let mut rows = Vec::new();
+    for pair in navs.windows(2) {
+        let (n0, n1) = (&pair[0], &pair[1]);
+        if (n1.date - n0.date).num_days() > 7 || n0.value <= 0.0 {
+            continue;
+        }
+        let (t0, t1) = (spec.valuation.instant_on(n0.date), spec.valuation.instant_on(n1.date));
+        let ret = n1.value / n0.value - 1.0;
+        let row: Option<Vec<f64>> = symbols
+            .iter()
+            .map(|s| {
+                let h = proxies.get(s)?;
+                let (p0, p1) = (pricing::price_at(h, t0)?, pricing::price_at(h, t1)?);
+                let c = h.currency.unwrap_or(Currency::USD);
+                let x = (p1 / p0) * (to_nav(c, t1)? / to_nav(c, t0)?) - 1.0;
+                (x.is_finite() && x.abs() < MAX_DAILY_RETURN).then_some(x)
+            })
+            .collect();
+        if let Some(row) = row
+            && ret.abs() < MAX_DAILY_RETURN
+        {
+            y.push(ret);
+            rows.push(row);
+        }
+    }
+    if y.len() < MIN_MODEL_OBS {
+        return Ok(None);
+    }
+    LinearModel::fit(&y, &rows, RegressionOptions::default())
+        .map(Some)
+        .map_err(|e| fondkoll_data::DataError::parse("proxy regression", e.to_string()))
+}
+
+/// A stretch of time without stored estimates: (after, before).
+type Gap = (DateTime<Utc>, DateTime<Utc>);
+
+/// Stretches of at least `min_gap` between `r`, the stored points (sorted)
+/// and `now`.
+fn gaps(r: DateTime<Utc>, stored: &[DateTime<Utc>], now: DateTime<Utc>, min_gap: TimeDelta) -> Vec<Gap> {
+    // A gap after the last point ends at `now`, inclusive of bars ending now.
+    let edges: Vec<DateTime<Utc>> = std::iter::once(r)
+        .chain(stored.iter().copied())
+        .chain(std::iter::once(now + TimeDelta::seconds(1)))
+        .collect();
+    edges
+        .windows(2)
+        .filter(|w| w[1] - w[0] >= min_gap)
+        .map(|w| (w[0], w[1]))
+        .collect()
+}
+
 /// The quote currency of a `USD{CCY}=X` FX symbol.
 fn fx_currency(s: &Symbol) -> Option<Currency> {
     s.as_str().strip_prefix("USD")?.strip_suffix("=X")?.parse().ok()
-}
-
-/// Buckets, largest weight first.
-fn by_weight<K>(m: BTreeMap<K, fondkoll_core::Bucket>) -> Vec<(K, fondkoll_core::Bucket)> {
-    let mut v: Vec<_> = m.into_iter().collect();
-    v.sort_by(|a, b| b.1.weight.total_cmp(&a.1.weight));
-    v
 }
 
 /// Count of statuses, for logging.
@@ -793,4 +1250,34 @@ pub fn status_summary(view: &EstimateView) -> String {
 
 pub fn status_label(s: SignalStatus) -> &'static str {
     s.label()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn gaps_before_between_and_after_stored_points() {
+        let r = t("2026-12-11T15:00:00Z");
+        let now = t("2026-12-11T20:00:00Z");
+        let stored = [
+            t("2026-12-11T17:00:00Z"),
+            t("2026-12-11T17:01:00Z"),
+            t("2026-12-11T19:55:00Z"),
+        ];
+        let g = gaps(r, &stored, now, TimeDelta::minutes(10));
+        assert_eq!(
+            g,
+            vec![(r, stored[0]), (stored[1], stored[2])],
+            "the 5 minutes after the last point are too short to fill"
+        );
+        assert_eq!(
+            gaps(r, &[], now, TimeDelta::minutes(10)),
+            vec![(r, now + TimeDelta::seconds(1))]
+        );
+    }
 }

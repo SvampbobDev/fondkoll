@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+  <feed xmlns="http://www.w3.org/2005/Atom">
+    <author>
+      <email>webmaster@sec.gov</email>
+      <name>Webmaster</name>
+    </author>
+    <company-info>
+      <addresses>
+        <address type="mailing">
+          <city>LOS ANGELES</city>
+          <state>CA</state>
+          <street1>333 S HOPE ST - 55TH FLOOR</street1>
+          <zip>90071</zip>
+        </address>
+        <address type="business">
+          <city>IRVINE</city>
+          <phone>213-486-9501</phone>
+          <state>CA</state>
+          <street1>6455 IRVINE CENTER DRIVE</street1>
+          <zip>92618</zip>
+        </address>
+      </addresses>
+      <cik>0000044201</cik>
+      <cik-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0000044201&amp;owner=include&amp;count=10</cik-href>
+      <conformed-name>GROWTH FUND OF AMERICA</conformed-name>
+      <fiscal-year-end>0831</fiscal-year-end>
+      <formerly-names count="1">
+        <names>
+          <date>2013-02-13</date>
+          <name>GROWTH FUND OF AMERICA INC</name>
+        </names>
+      </formerly-names>
+      <state-location>CA</state-location>
+      <state-location-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;State=CA&amp;owner=include&amp;count=10</state-location-href>
+      <state-of-incorporation>DE</state-of-incorporation>
+    </company-info>
+    <entry>
+      <category label="form type" scheme="https://www.sec.gov/" term="NPORT-P" />
+      <content type="text/xml">
+        <accession-number>0001193125-26-439060</accession-number>
+        <act>40</act>
+        <file-number>811-00862</file-number>
+        <file-number-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;filenum=811-00862&amp;owner=include&amp;count=10</file-number-href>
+        <filing-date>2026-10-30</filing-date>
+        <filing-href>https://www.sec.gov/Archives/edgar/data/44201/000119312526439060/0001193125-26-439060-index.htm</filing-href>
+        <filing-type>NPORT-P</filing-type>
+        <film-number>261503714</film-number>
+        <form-name>Monthly Portfolio Investments Report on Form N-PORT (Public)</form-name>
+        <size>325 KB</size>
+      </content>
+      <id>urn:tag:sec.gov,2008:accession-number=0001193125-26-439060</id>
+      <link href="https://www.sec.gov/Archives/edgar/data/44201/000119312526439060/0001193125-26-439060-index.htm" rel="alternate" type="text/html" />
+      <summary type="html">&amp;lt;b&amp;gt;Filed:&amp;lt;/b&amp;gt; 2026-10-30 &amp;lt;b&amp;gt;AccNo:&amp;lt;/b&amp;gt; 0001193125-26-439060  &amp;lt;b&amp;gt;Size:&amp;lt;/b&amp;gt; 325 KB</summary>
+      <title>NPORT-P  - Monthly Portfolio Investments Report on Form N-PORT (Public)</title>
+      <updated>2026-10-29T20:05:46-04:00</updated>
+    </entry>
+<entry>
+      <category label="form type" scheme="https://www.sec.gov/" term="NPORT-P" />
+      <content type="text/xml">
+        <accession-number>0001193125-26-323081</accession-number>
+        <act>40</act>
+        <file-number>811-00862</file-number>
+        <file-number-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;filenum=811-00862&amp;owner=include&amp;count=10</file-number-href>
+        <filing-date>2026-07-29</filing-date>
+        <filing-href>https://www.sec.gov/Archives/edgar/data/44201/000119312526323081/0001193125-26-323081-index.htm</filing-href>
+        <filing-type>NPORT-P</filing-type>
+        <film-number>261216167</film-number>
+        <form-name>Monthly Portfolio Investments Report on Form N-PORT (Public)</form-name>
+        <size>1 MB</size>
+      </content>
+      <id>urn:tag:sec.gov,2008:accession-number=0001193125-26-323081</id>
+      <link href="https://www.sec.gov/Archives/edgar/data/44201/000119312526323081/0001193125-26-323081-index.htm" rel="alternate" type="text/html" />
+      <summary type="html">&amp;lt;b&amp;gt;Filed:&amp;lt;/b&amp;gt; 2026-07-29 &amp;lt;b&amp;gt;AccNo:&amp;lt;/b&amp;gt; 0001193125-26-323081  &amp;lt;b&amp;gt;Size:&amp;lt;/b&amp;gt; 1 MB</summary>
+      <title>NPORT-P  - Monthly Portfolio Investments Report on Form N-PORT (Public)</title>
+      <updated>2026-07-29T13:19:05-04:00</updated>
+    </entry>
+</feed>

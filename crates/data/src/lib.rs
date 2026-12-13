@@ -3,6 +3,7 @@
 //! Every source sits behind a trait in [`traits`], so sources can be added or
 //! swapped without touching `fondkoll-core`.
 
+pub mod avanza;
 pub mod calendar;
 pub mod chain;
 pub mod config;
@@ -10,6 +11,7 @@ pub mod error;
 pub mod exchanges;
 pub mod holdings;
 pub mod http;
+pub mod nav;
 pub mod resolve;
 pub mod store;
 pub mod traits;
@@ -19,8 +21,9 @@ pub mod yahoo;
 
 pub use calendar::TomlCalendar;
 pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain};
-pub use config::{Config, Credentials, FundConfig, Secret};
+pub use config::{Config, CountryProxies, Credentials, FundConfig, Secret};
 pub use error::{DataError, Result};
+pub use nav::{NavChain, NavChainResult};
 pub use store::{FinalEstimate, IntradayPoint, Store};
 pub use traits::{FxSource, HoldingsSource, MarketCalendar, NavSource, QuoteSource, SymbolResolver};
 pub use types::*;

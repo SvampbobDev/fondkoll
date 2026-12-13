@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use eframe::egui::{self, Color32, RichText, Ui};
-use egui_plot::{HLine, HoverPosition, Line, Plot, PlotPoints};
+use egui_plot::{HLine, HoverPosition, Line, LineStyle, Plot, PlotPoints};
 use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{EngineHandle, EstimateView, FundView, Snapshot};
@@ -239,6 +239,38 @@ fn detail(ui: &mut Ui, f: &FundView) {
         }
         ui.label(RichText::new(text).color(MUTED));
     }
+    if let Some(n) = &f.last_nav {
+        let mut text = format!("Last NAV: {:.4} {} on {}", n.value, n.currency, n.date);
+        if let Some(c) = n.change {
+            text.push_str(&format!(" ({})", pct(c, 2)));
+        }
+        if let Some(s) = &n.source_id {
+            text.push_str(&format!(" · from {s}"));
+        }
+        ui.label(RichText::new(text).color(MUTED));
+    }
+    if let Some(m) = &f.model {
+        let terms: Vec<String> = m
+            .symbols
+            .iter()
+            .zip(&m.betas)
+            .map(|(s, b)| format!("{s} β {b:.2}"))
+            .collect();
+        let use_note = if m.used {
+            "used for the modelled part"
+        } else {
+            "fit too weak to use"
+        };
+        ui.label(
+            RichText::new(format!(
+                "Proxy model: {} · R² {:.2} over {} days · {use_note}",
+                terms.join(", "),
+                m.r_squared,
+                m.n_obs
+            ))
+            .color(MUTED),
+        );
+    }
 
     ui.add_space(8.0);
     chart(ui, f);
@@ -252,13 +284,22 @@ fn detail(ui: &mut Ui, f: &FundView) {
 }
 
 fn chart(ui: &mut Ui, f: &FundView) {
-    let points: Vec<[f64; 2]> = f
-        .series
-        .iter()
-        .map(|p| [p.ts.timestamp() as f64, p.base_return * 100.0])
-        .collect();
-    let color = match points.last() {
-        Some([_, y]) if *y < 0.0 => RED,
+    // Runs of live and backfilled points; each run also takes the first point
+    // of the next one so the line stays continuous.
+    let mut runs: Vec<(bool, Vec<[f64; 2]>)> = Vec::new();
+    for p in &f.series {
+        let xy = [p.ts.timestamp() as f64, p.base_return * 100.0];
+        match runs.last_mut() {
+            Some((b, pts)) if *b == p.backfilled => pts.push(xy),
+            Some((_, pts)) => {
+                pts.push(xy);
+                runs.push((p.backfilled, vec![xy]));
+            }
+            None => runs.push((p.backfilled, vec![xy])),
+        }
+    }
+    let color = match f.series.last() {
+        Some(p) if p.base_return < 0.0 => RED,
         _ => GREEN,
     };
     let mut plot = Plot::new(("intraday", f.isin.to_string()))
@@ -267,7 +308,7 @@ fn chart(ui: &mut Ui, f: &FundView) {
         .allow_zoom(false)
         .allow_drag(false)
         .include_y(0.0)
-        .x_axis_formatter(|mark, _| local_ts(mark.value, "%H:%M"))
+        .x_axis_formatter(|mark, _| local_ts(mark.value, "%a %H:%M"))
         .y_axis_formatter(|mark, _| format!("{:+.2}%", mark.value))
         .label_formatter(|pos| {
             let p = match pos {
@@ -283,12 +324,18 @@ fn chart(ui: &mut Ui, f: &FundView) {
     }
     plot.show(ui, |p| {
         p.hline(HLine::new("zero", 0.0).color(MUTED).width(0.5));
-        if !points.is_empty() {
-            p.line(
-                Line::new(format!("Estimate ({})", f.base_currency), PlotPoints::from(points))
+        for (backfilled, pts) in runs {
+            let line = if backfilled {
+                Line::new("Backfilled from history", PlotPoints::from(pts))
+                    .color(color.gamma_multiply(0.6))
+                    .style(LineStyle::dashed_loose())
+                    .width(1.5)
+            } else {
+                Line::new(format!("Estimate ({})", f.base_currency), PlotPoints::from(pts))
                     .color(color)
-                    .width(2.0),
-            );
+                    .width(2.0)
+            };
+            p.line(line);
         }
     });
 }
@@ -340,6 +387,27 @@ fn breakdowns(ui: &mut Ui, f: &FundView, e: &EstimateView) {
         }
     });
     ui.add_space(8.0);
+
+    if let Some(r) = &e.residual
+        && r.weight > 1e-6
+    {
+        ui.label(RichText::new("Modelled part").strong());
+        egui::Grid::new("residual").spacing([10.0, 4.0]).show(ui, |ui| {
+            ui.label("Weight");
+            ui.label(format!("{:.1}%", r.weight * 100.0));
+            ui.end_row();
+            ui.label("Modelled return");
+            ui.label(signed(r.nav_return, 2));
+            ui.end_row();
+            ui.label("Contribution");
+            ui.label(signed(r.contribution, 3));
+            ui.end_row();
+            ui.label("Method");
+            ui.label(format!("{} (quality {:.2})", r.method, r.quality));
+            ui.end_row();
+        });
+        ui.add_space(8.0);
+    }
 
     bucket_table(
         ui,

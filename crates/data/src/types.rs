@@ -16,6 +16,9 @@ pub struct FundQuery {
     /// Per-source keys from config, e.g. `fi_se = "SE0005993078"` when FI lists
     /// the fund under another share class's ISIN.
     pub source_keys: HashMap<String, String>,
+    /// The share class's NAV currency, when configured. NAV sources that
+    /// do not report a currency use it.
+    pub nav_currency: Option<Currency>,
 }
 
 impl FundQuery {

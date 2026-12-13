@@ -1,0 +1,391 @@
+{
+ "isin": "LU0099574567",
+ "name": "Fidelity Global Technology A-Dis-EUR",
+ "nav": 1053.912497,
+ "navDate": "2026-12-11T00:00:00",
+ "currency": "EUR",
+ "portfolioDate": "2026-09-30",
+ "fundTypeName": "Aktiefond",
+ "holdingChartData": [
+  {
+   "name": "Taiwan Semiconductor Manufacturing Co Ltd",
+   "y": 9.57,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "TWD",
+   "countryCode": "TW",
+   "isin": "TW0002330008",
+   "orderbookId": null
+  },
+  {
+   "name": "Microsoft",
+   "y": 7.06,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US5949181045",
+   "orderbookId": "3873"
+  },
+  {
+   "name": "Apple",
+   "y": 5.74,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US0378331005",
+   "orderbookId": "3323"
+  },
+  {
+   "name": "Alphabet Inc Class A",
+   "y": 4.57,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US02079K3059",
+   "orderbookId": "472095"
+  },
+  {
+   "name": "ASML HOLDING",
+   "y": 3.92,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "EUR",
+   "countryCode": "NL",
+   "isin": "NL0010273215",
+   "orderbookId": "732279"
+  },
+  {
+   "name": "Texas Instruments",
+   "y": 3.87,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US8825081040",
+   "orderbookId": "330696"
+  },
+  {
+   "name": "Amazon.com",
+   "y": 3.69,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US0231351067",
+   "orderbookId": "3986"
+  },
+  {
+   "name": "Meta Platforms A",
+   "y": 2.61,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US30303M1027",
+   "orderbookId": "350795"
+  },
+  {
+   "name": "Samsung Electronics Co Ltd.",
+   "y": 2.51,
+   "type": "HOLDING_TYPE_MISC",
+   "currency": "KRW",
+   "countryCode": "KR",
+   "isin": "KR7005931001",
+   "orderbookId": null
+  },
+  {
+   "name": "Oracle",
+   "y": 2.07,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US68389X1054",
+   "orderbookId": "425036"
+  },
+  {
+   "name": "Sap SE",
+   "y": 1.78,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "EUR",
+   "countryCode": "DE",
+   "isin": "DE0007164600",
+   "orderbookId": "732371"
+  },
+  {
+   "name": "Netflix",
+   "y": 1.75,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US64110L1061",
+   "orderbookId": "185896"
+  },
+  {
+   "name": "Microchip Technology",
+   "y": 1.64,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US5950171042",
+   "orderbookId": "4110"
+  },
+  {
+   "name": "Intuit",
+   "y": 1.62,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US4612021034",
+   "orderbookId": "3401"
+  },
+  {
+   "name": "ADYEN",
+   "y": 1.54,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "EUR",
+   "countryCode": "NL",
+   "isin": "NL0012969182",
+   "orderbookId": "887294"
+  },
+  {
+   "name": "Accenture A",
+   "y": 1.54,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "IE00B4BNMY34",
+   "orderbookId": "4965"
+  },
+  {
+   "name": "ASMPT Ltd",
+   "y": 1.44,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "HKD",
+   "countryCode": "CN",
+   "isin": "KYG0535Q1331",
+   "orderbookId": null
+  },
+  {
+   "name": "Workday A",
+   "y": 1.27,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US98138H1014",
+   "orderbookId": "378104"
+  },
+  {
+   "name": "ASM International N.V.",
+   "y": 1.23,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "EUR",
+   "countryCode": "NL",
+   "isin": "NL0000334118",
+   "orderbookId": "732379"
+  },
+  {
+   "name": "KE Holdings Inc Class A",
+   "y": 1.16,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "HKD",
+   "countryCode": "CN",
+   "isin": "KYG5223Y1089",
+   "orderbookId": null
+  },
+  {
+   "name": "BE Semiconductor Industries N.V.",
+   "y": 1.13,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "EUR",
+   "countryCode": "NL",
+   "isin": "NL0012866412",
+   "orderbookId": "732356"
+  },
+  {
+   "name": "Samsung C&T Corp",
+   "y": 1.11,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "KRW",
+   "countryCode": "KR",
+   "isin": "KR7028260008",
+   "orderbookId": null
+  },
+  {
+   "name": "Shin-Etsu Chemical Co Ltd",
+   "y": 1.1,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "JPY",
+   "countryCode": "JP",
+   "isin": "JP3371200001",
+   "orderbookId": null
+  },
+  {
+   "name": "Motorola Solutions",
+   "y": 1.1,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US6200763075",
+   "orderbookId": "267012"
+  },
+  {
+   "name": "Skyworks Solutions",
+   "y": 1.07,
+   "type": "HOLDING_TYPE_EQUITY",
+   "currency": "USD",
+   "countryCode": "US",
+   "isin": "US83088M1027",
+   "orderbookId": "154280"
+  }
+ ],
+ "countryChartData": [
+  {
+   "name": "USA",
+   "y": 55.9,
+   "type": "",
+   "currency": "",
+   "countryCode": "US",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Taiwan",
+   "y": 11.62,
+   "type": "",
+   "currency": "",
+   "countryCode": "TW",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Nederländerna",
+   "y": 8.98,
+   "type": "",
+   "currency": "",
+   "countryCode": "NL",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Kina",
+   "y": 8.08,
+   "type": "",
+   "currency": "",
+   "countryCode": "CN",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Japan",
+   "y": 3.62,
+   "type": "",
+   "currency": "",
+   "countryCode": "JP",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Frankrike",
+   "y": 2.03,
+   "type": "",
+   "currency": "",
+   "countryCode": "FR",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Tyskland",
+   "y": 1.84,
+   "type": "",
+   "currency": "",
+   "countryCode": "DE",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Storbritannien",
+   "y": 1.84,
+   "type": "",
+   "currency": "",
+   "countryCode": "GB",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Sydkorea",
+   "y": 1.23,
+   "type": "",
+   "currency": "",
+   "countryCode": "KR",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Sverige",
+   "y": 0.99,
+   "type": "",
+   "currency": "",
+   "countryCode": "SE",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Hongkong SAR",
+   "y": 0.98,
+   "type": "",
+   "currency": "",
+   "countryCode": "HK",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Singapore",
+   "y": 0.88,
+   "type": "",
+   "currency": "",
+   "countryCode": "SG",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Israel",
+   "y": 0.81,
+   "type": "",
+   "currency": "",
+   "countryCode": "IL",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Norge",
+   "y": 0.41,
+   "type": "",
+   "currency": "",
+   "countryCode": "NO",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Schweiz",
+   "y": 0.33,
+   "type": "",
+   "currency": "",
+   "countryCode": "CH",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Spanien",
+   "y": 0.3,
+   "type": "",
+   "currency": "",
+   "countryCode": "ES",
+   "isin": null,
+   "orderbookId": null
+  },
+  {
+   "name": "Indien",
+   "y": 0.16,
+   "type": "",
+   "currency": "",
+   "countryCode": "IN",
+   "isin": null,
+   "orderbookId": null
+  }
+ ]
+}

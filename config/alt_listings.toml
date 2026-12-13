@@ -1,0 +1,47 @@
+# Alternative listings (ADRs/GDRs) of shares whose home market closes long
+# before or after the US/European trading day.
+#
+# While a share's home market is closed, its alternative listing's move since
+# the fund's valuation point is used instead (measured in the listing's own
+# currency, so FX is handled the same way as for any other holding).
+#
+# Keys are the share's ISIN; values are Yahoo symbols. Every entry was checked
+# on Yahoo: the ISIN resolves to the named company and the symbol trades.
+# Add or replace entries with `[alt_listings]` in fondkoll.toml.
+
+[listing]
+# Taiwan
+TW0002330008 = "TSM"     # TSMC
+TW0002303005 = "UMC"     # United Microelectronics
+TW0003711008 = "ASX"     # ASE Technology
+TW0002412004 = "CHT"     # Chunghwa Telecom
+# Japan
+JP3633400001 = "TM"      # Toyota Motor
+JP3435000009 = "SONY"    # Sony Group
+JP3902900004 = "MUFG"    # Mitsubishi UFJ Financial
+JP3890350006 = "SMFG"    # Sumitomo Mitsui Financial
+JP3885780001 = "MFG"     # Mizuho Financial
+JP3854600008 = "HMC"     # Honda Motor
+JP3463000004 = "TAK"     # Takeda Pharmaceutical
+JP3762600009 = "NMR"     # Nomura Holdings
+JP3200450009 = "IX"      # ORIX
+# China / Hong Kong
+KYG017191142 = "BABA"    # Alibaba
+KYG875721634 = "TCEHY"   # Tencent (OTC)
+KYG8208B1014 = "JD"      # JD.com
+KYG070341048 = "BIDU"    # Baidu
+KYG6427A1022 = "NTES"    # NetEase
+KYG9066F1019 = "TCOM"    # Trip.com
+# India
+INE009A01021 = "INFY"    # Infosys
+INE040A01034 = "HDB"     # HDFC Bank
+INE090A01021 = "IBN"     # ICICI Bank
+INE075A01022 = "WIT"     # Wipro
+INE089A01031 = "RDY"     # Dr. Reddy's
+# Korea
+KR7105560007 = "KB"      # KB Financial
+KR7055550008 = "SHG"     # Shinhan Financial
+KR7005490008 = "PKX"     # POSCO Holdings
+KR7005930003 = "SMSN.IL" # Samsung Electronics (London GDR)
+# Australia
+AU000000BHP4 = "BHP"     # BHP Group

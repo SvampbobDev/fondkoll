@@ -14,11 +14,32 @@ use crate::error::{DataError, Result};
 pub enum XmlEvent<'a> {
     /// An element was opened.
     Open(&'a [String]),
+    /// An attribute of the element just opened (unescaped value).
+    Attr(&'a [String], &'a str, &'a str),
     /// An element without child elements was closed. Text is trimmed and
     /// entity references are resolved; empty for `<x/>` or `<x></x>`.
     Leaf(&'a [String], &'a str),
     /// An element with child elements was closed.
     Close(&'a [String]),
+}
+
+fn attrs<F>(e: &quick_xml::events::BytesStart<'_>, path: &[String], on_event: &mut F) -> ControlFlow<()>
+where
+    F: FnMut(XmlEvent<'_>) -> ControlFlow<()>,
+{
+    for a in e.attributes().flatten() {
+        if a.key.as_namespace_binding().is_some() {
+            continue;
+        }
+        let local = a.key.local_name();
+        let key: &str = local.as_ref();
+        let value = a
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+            .map(|v| v.into_owned())
+            .unwrap_or_default();
+        on_event(XmlEvent::Attr(path, key, &value))?;
+    }
+    ControlFlow::Continue(())
 }
 
 /// Walk an XML document, calling `on_event` for each element. Return
@@ -47,15 +68,27 @@ where
                 path.push(e.local_name().as_ref().to_owned());
                 has_child.push(false);
                 text.clear();
-                on_event(XmlEvent::Open(&path))
+                let open = on_event(XmlEvent::Open(&path));
+                if open.is_break() {
+                    open
+                } else {
+                    attrs(&e, &path, &mut on_event)
+                }
             }
             Event::Empty(e) => {
                 if let Some(last) = has_child.last_mut() {
                     *last = true;
                 }
                 path.push(e.local_name().as_ref().to_owned());
-                let a = on_event(XmlEvent::Open(&path));
-                let b = on_event(XmlEvent::Leaf(&path, ""));
+                let mut a = on_event(XmlEvent::Open(&path));
+                if a.is_continue() {
+                    a = attrs(&e, &path, &mut on_event);
+                }
+                let b = if a.is_break() {
+                    a
+                } else {
+                    on_event(XmlEvent::Leaf(&path, ""))
+                };
                 path.pop();
                 if a.is_break() { a } else { b }
             }
@@ -113,13 +146,14 @@ mod tests {
     #[test]
     fn reports_paths_leaves_and_entities() {
         let xml = r#"<?xml version="1.0"?>
-            <Root xmlns="urn:x"><A>  M&amp;G &#x41;B </A><B/><C><D>1</D></C></Root>"#;
+            <Root xmlns="urn:x"><A>  M&amp;G &#x41;B </A><B v="x&amp;y"/><C><D>1</D></C></Root>"#;
         let mut log = Vec::new();
         walk(xml.as_bytes(), |e| {
             log.push(match e {
                 XmlEvent::Open(p) => format!("open {}", p.join("/")),
                 XmlEvent::Leaf(p, t) => format!("leaf {}={t}", p.join("/")),
                 XmlEvent::Close(p) => format!("close {}", p.join("/")),
+                XmlEvent::Attr(p, k, v) => format!("attr {}@{k}={v}", p.join("/")),
             });
             ControlFlow::Continue(())
         })
@@ -131,6 +165,7 @@ mod tests {
                 "open Root/A",
                 "leaf Root/A=M&G AB",
                 "open Root/B",
+                "attr Root/B@v=x&y",
                 "leaf Root/B=",
                 "open Root/C",
                 "open Root/C/D",

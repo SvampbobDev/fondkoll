@@ -45,6 +45,30 @@ pub struct FundView {
     pub series: Vec<IntradayPoint>,
     /// Why there is no estimate, or a problem with the last update.
     pub problem: Option<String>,
+    /// The latest official NAV.
+    pub last_nav: Option<NavInfo>,
+    /// Whole-fund regression on proxies, if one has been fitted.
+    pub model: Option<ModelInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NavInfo {
+    pub date: NaiveDate,
+    pub value: f64,
+    pub currency: Currency,
+    pub source_id: Option<String>,
+    /// Return against the previous NAV.
+    pub change: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModelInfo {
+    pub symbols: Vec<String>,
+    pub betas: Vec<f64>,
+    pub r_squared: f64,
+    pub n_obs: usize,
+    /// Used for the part of the fund not priced holding by holding.
+    pub used: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +119,19 @@ pub struct EstimateView {
     pub by_region: Vec<(Region, Bucket)>,
     pub by_currency: Vec<(Option<Currency>, Bucket)>,
     pub missing_fx: Vec<Currency>,
+    /// The modelled part: undisclosed weight and untracked holdings.
+    pub residual: Option<ResidualView>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResidualView {
+    pub weight: f64,
+    pub contribution: f64,
+    /// Modelled return of the residual in the NAV currency.
+    pub nav_return: f64,
+    /// How it was modelled, e.g. "country proxies".
+    pub method: String,
+    pub quality: f64,
 }
 
 #[derive(Debug, Clone)]
