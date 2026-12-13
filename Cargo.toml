@@ -18,6 +18,26 @@ chrono-tz = "0.10.4"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 approx = "0.7.0"
+async-trait = "0.1.92"
+serde_json = "1.0.157"
+toml = "1.2.3"
+tracing = "0.1.44"
+quick-xml = "0.42.0"
+# Read-only zip support; FI files are deflate-compressed.
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# native-tls (Schannel on Windows) avoids the aws-lc build toolchain needed by rustls' default provider.
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "native-tls",
+    "charset",
+    "http2",
+    "system-proxy",
+    "json",
+    "query",
+    "gzip",
+] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+wiremock = "0.6.5"
+tempfile = "3.27.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

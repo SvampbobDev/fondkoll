@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test fixture: an inactive fund as FI reports it (no holdings). -->
+<VärdepappersfondInnehav xmlns="http://schemas.fi.se/publika/vardepappersfonder/20200331">
+  <Rapportinformation>
+    <Kvartalsslut>2026-09-30</Kvartalsslut>
+  </Rapportinformation>
+  <Bolagsinformation>
+    <Fondbolag_namn>Old Fonder AB</Fondbolag_namn>
+    <Fondbolag_institutnummer>99999</Fondbolag_institutnummer>
+    <Fondbolag_LEI-kod>549300TESTLEI0000001</Fondbolag_LEI-kod>
+  </Bolagsinformation>
+  <Fondinformation>
+    <Fond_institutnummer>70556</Fond_institutnummer>
+    <Fond_ISIN-kod>
+	  </Fond_ISIN-kod>
+    <Fond_namn>Closed Fund</Fond_namn>
+    <Fond_status>Ej aktiv fond</Fond_status>
+  </Fondinformation>
+  <Fondinformation />
+</VärdepappersfondInnehav>
