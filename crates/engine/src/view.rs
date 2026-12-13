@@ -60,6 +60,17 @@ pub struct AccuracyView {
     pub tuning: Tuning,
     /// Final estimates, oldest first.
     pub days: Vec<FinalEstimate>,
+    /// The valuation window of each day in `days` (same order).
+    pub windows: Vec<ValuationWindow>,
+}
+
+/// The span a day's estimate covers: from the previous valuation instant to
+/// the day's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValuationWindow {
+    pub nav_date: NaiveDate,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

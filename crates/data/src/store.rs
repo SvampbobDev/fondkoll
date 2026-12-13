@@ -103,6 +103,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE estimates_final ADD COLUMN scale REAL NOT NULL DEFAULT 1;
     ALTER TABLE estimates_final ADD COLUMN no_nav INTEGER NOT NULL DEFAULT 0;
     ",
+    // 5: small facts the engine remembers between runs (e.g. history fetched)
+    "
+    CREATE TABLE meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// One point of a fund's intraday estimate series.
@@ -232,6 +239,29 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn)
+    }
+
+    /// Open an existing database for reading only, e.g. from the UI while the
+    /// engine writes to it. Runs no migrations; fails if the file does not
+    /// exist yet or its schema is newer or older than this build's.
+    pub fn open_reader(path: impl AsRef<Path>) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        // Read-write flags without CREATE, so the WAL index can be shared;
+        // `query_only` then refuses any write.
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(2))?;
+        conn.pragma_update(None, "query_only", true)?;
+        let version = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        if version != MIGRATIONS.len() {
+            return Err(DataError::Config(format!(
+                "database schema version {version}, expected {}",
+                MIGRATIONS.len()
+            )));
+        }
+        Ok(Store { conn: Mutex::new(conn) })
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -526,6 +556,32 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Number of intraday points in a range.
+    pub fn intraday_count(&self, fund: &Isin, range: TimeRange) -> Result<usize> {
+        Ok(self.conn().query_row(
+            "SELECT count(*) FROM estimates_intraday WHERE fund_isin = ?1 AND ts BETWEEN ?2 AND ?3",
+            params![fund.as_str(), ts(range.start), ts(range.end)],
+            |r| r.get::<_, i64>(0),
+        )? as usize)
+    }
+
+    // ------------------------------------------------------------ meta
+
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// Record the estimate at a valuation point. An actual already stored
     /// for that day is kept.
     pub fn put_final(&self, fund: &Isin, f: &FinalEstimate) -> Result<()> {
@@ -693,6 +749,49 @@ mod tests {
         s.conn().pragma_update(None, "user_version", 99).unwrap();
         drop(s);
         assert!(Store::open(&path).is_err());
+    }
+
+    #[test]
+    fn reader_sees_writes_and_refuses_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.sqlite");
+        assert!(Store::open_reader(&path).is_err(), "no file yet");
+        let w = Store::open(&path).unwrap();
+        let r = Store::open_reader(&path).unwrap();
+        let nav = |v| NavPoint {
+            date: d("2026-12-11"),
+            value: v,
+            currency: Currency::SEK,
+        };
+        w.put_navs(&isin(), "test", &[nav(100.0)]).unwrap();
+        assert_eq!(r.latest_nav(&isin()).unwrap().unwrap().value, 100.0);
+        assert!(r.put_navs(&isin(), "test", &[nav(1.0)]).is_err());
+    }
+
+    #[test]
+    fn meta_and_intraday_count() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.meta("k").unwrap(), None);
+        s.set_meta("k", "1").unwrap();
+        s.set_meta("k", "2").unwrap();
+        assert_eq!(s.meta("k").unwrap().as_deref(), Some("2"));
+        let p = |ts| IntradayPoint {
+            ts,
+            nav_return: 0.0,
+            base_return: 0.0,
+            fx_return: 0.0,
+            coverage: 1.0,
+            confidence: 1.0,
+            backfilled: true,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        s.put_intraday(&isin(), &[p(t(0)), p(t(60)), p(t(120))]).unwrap();
+        let range = TimeRange {
+            start: t(30),
+            end: t(120),
+        };
+        assert_eq!(s.intraday_count(&isin(), range).unwrap(), 2);
     }
 
     #[test]

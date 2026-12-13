@@ -24,7 +24,7 @@ pub use accuracy::Tuning;
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
 pub use view::{
     AccuracyView, ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region,
-    ResidualView, Snapshot,
+    ResidualView, Snapshot, ValuationWindow,
 };
 
 /// Requests from the UI.

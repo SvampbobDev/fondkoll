@@ -45,7 +45,9 @@ use crate::accuracy::{self, Tuning};
 use crate::fund::{FundState, ProxyModel, RESOLVE_CHUNK, Tables};
 use crate::model::{self, MIN_MODEL_R2, ModelContext};
 use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
-use crate::view::{AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot};
+use crate::view::{
+    AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationWindow,
+};
 
 /// How often holdings sources are asked for a newer snapshot.
 const HOLDINGS_RECHECK: TimeDelta = TimeDelta::hours(24);
@@ -81,6 +83,10 @@ const REPLAY_DAYS: i64 = 28;
 const FINAL_TOLERANCE: TimeDelta = TimeDelta::minutes(15);
 /// Accuracy history used for tuning and shown in the UI.
 const ACCURACY_DAYS: i64 = 180;
+/// NAV history fetched once per fund for the history view.
+const HISTORY_YEARS: i64 = 10;
+/// A replayed day with fewer stored intraday points gets its curve replayed.
+const MIN_CURVE_POINTS: usize = 4;
 
 /// Concrete data sources built from the config.
 pub struct Sources {
@@ -154,9 +160,17 @@ impl Sources {
     }
 }
 
-/// A valuation day to replay: the day, the previous valuation instant and
-/// its own instant.
-type ReplayDay = (NaiveDate, DateTime<Utc>, DateTime<Utc>);
+/// A valuation day to replay.
+#[derive(Debug, Clone, Copy)]
+struct ReplayDay {
+    day: NaiveDate,
+    /// The previous valuation instant.
+    prev: DateTime<Utc>,
+    /// The day's own valuation instant.
+    at: DateTime<Utc>,
+    /// No final estimate is stored yet (otherwise only the curve is missing).
+    needs_final: bool,
+}
 
 /// Listings (with exchange) and currencies needed at one reference instant.
 type Needs = (HashMap<Symbol, Option<String>>, HashSet<Currency>);
@@ -245,10 +259,13 @@ impl Engine {
         self.record_finals(now, publish).await;
         self.update_accuracy(now);
         self.compute_estimates(now);
+        let more_history = self.load_history(now, publish).await;
         self.status.activity = None;
         self.status.last_update = Some(now);
         self.status.open_markets = self.open_markets(now);
-        StepOutcome { more_work }
+        StepOutcome {
+            more_work: more_work || more_history,
+        }
     }
 
     // ---------------------------------------------------------------- holdings
@@ -911,28 +928,10 @@ impl Engine {
             let f = &self.funds[i];
             // Estimate at each bar end of the fund's own listings (or its
             // proxies, for a fund without holdings).
-            let own: Vec<&Symbol> = match &f.snapshot {
-                Some(_) => f
-                    .listings
-                    .iter()
-                    .flatten()
-                    .map(|l| &l.symbol)
-                    .chain(f.alts.iter().flatten())
-                    .collect(),
-                None => f.model.iter().flat_map(|m| &m.symbols).collect(),
-            };
-            let mut times: BTreeSet<DateTime<Utc>> = BTreeSet::new();
-            for s in own {
-                if let Some(h) = bars.get(s).filter(|h| h.interval == Interval::M5) {
-                    let step = TimeDelta::from_std(h.interval.duration()).unwrap_or_default();
-                    times.extend(
-                        h.bars
-                            .iter()
-                            .map(|b| b.ts + step)
-                            .filter(|t| gaps.iter().any(|(a, b)| t > a && t < b)),
-                    );
-                }
-            }
+            let own = Self::own_symbols(f);
+            let times: BTreeSet<DateTime<Utc>> = bar_ends(&bars, &own, Interval::M5)
+                .filter(|t| gaps.iter().any(|(a, b)| t > a && t < b))
+                .collect();
             let currencies = self.fund_currencies(f);
             let mut points = Vec::new();
             if let Ok(Some(ctx)) = self.context(i, now) {
@@ -1014,10 +1013,35 @@ impl Engine {
                     continue;
                 }
             };
+            // Days whose curve was already attempted are not replayed again.
+            let curve_key = format!("curve_checked:{isin}");
+            let curves_checked: Option<NaiveDate> = self
+                .sources
+                .store
+                .meta(&curve_key)
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse().ok());
             let mut todo = Vec::new();
             for w in days.windows(2) {
                 let ((_, prev), (d, at)) = (w[0], w[1]);
-                if known.contains(&d) || f.finals_checked.is_some_and(|c| d <= c) {
+                if f.finals_checked.is_some_and(|c| d <= c) {
+                    continue;
+                }
+                if known.contains(&d) {
+                    let window = TimeRange {
+                        start: prev + TimeDelta::seconds(1),
+                        end: at,
+                    };
+                    let has_curve = self.sources.store.intraday_count(&isin, window).unwrap_or(0) >= MIN_CURVE_POINTS;
+                    if !has_curve && curves_checked.is_none_or(|c| d > c) {
+                        todo.push(ReplayDay {
+                            day: d,
+                            prev,
+                            at,
+                            needs_final: false,
+                        });
+                    }
                     continue;
                 }
                 let recorded = self
@@ -1049,7 +1073,12 @@ impl Engine {
                             tracing::warn!("database: {e}");
                         }
                     }
-                    None => todo.push((d, prev, at)),
+                    None => todo.push(ReplayDay {
+                        day: d,
+                        prev,
+                        at,
+                        needs_final: true,
+                    }),
                 }
             }
             self.funds[i].finals_checked = Some(latest);
@@ -1069,6 +1098,7 @@ impl Engine {
         }
         let list = with_fx(symbols, &currencies);
         let n_days: usize = jobs.iter().map(|(_, d)| d.len()).sum();
+        let latest_day = jobs.iter().flat_map(|(_, d)| d.iter().map(|r| r.day)).max();
         self.set_activity(
             Some(format!(
                 "Replaying {n_days} past valuation days ({} symbols)",
@@ -1087,8 +1117,16 @@ impl Engine {
             let f = &self.funds[i];
             let currencies = self.fund_currencies(f);
             let wanted: Vec<Symbol> = f.symbols(&self.tables).into_keys().collect();
+            let own = Self::own_symbols(f);
             let mut finals = Vec::new();
-            for (d, prev, at) in days {
+            let mut curve = Vec::new();
+            for ReplayDay {
+                day: d,
+                prev,
+                at,
+                needs_final,
+            } in days
+            {
                 let before = HistoricalPrices::new(&bars, prev, &currencies);
                 let reference = ReferenceData {
                     prices: wanted
@@ -1109,6 +1147,20 @@ impl Engine {
                     base_currency: self.cfg.base_currency,
                     proxies: &self.tables.proxies,
                 };
+                // The day's curve: an estimate at each 15-minute bar end of
+                // the fund's own listings.
+                let mut times: BTreeSet<DateTime<Utc>> = bar_ends(&bars, &own, Interval::M15)
+                    .filter(|t| *t > prev && *t < at)
+                    .collect();
+                times.insert(at);
+                for t in times {
+                    if let Ok(Some(view)) = ctx.estimate(&HistoricalPrices::new(&bars, t, &currencies), t) {
+                        curve.push(model::point(&view, t, true));
+                    }
+                }
+                if !needs_final {
+                    continue;
+                }
                 match ctx.estimate(&HistoricalPrices::new(&bars, at, &currencies), at) {
                     Ok(Some(view)) => {
                         let p = model::point(&view, at, true);
@@ -1129,13 +1181,76 @@ impl Engine {
                 }
             }
             let isin = f.spec.isin;
-            tracing::info!(fund = %isin, n = finals.len(), "replayed past final estimates");
+            tracing::info!(fund = %isin, n = finals.len(), points = curve.len(), "replayed past final estimates");
             for fin in &finals {
                 if let Err(e) = self.sources.store.put_final(&isin, fin) {
                     tracing::warn!("database: {e}");
                 }
             }
+            if let Err(e) = self.sources.store.put_intraday(&isin, &curve) {
+                tracing::warn!("database: {e}");
+            }
+            if let Some(d) = latest_day
+                && let Err(e) = self
+                    .sources
+                    .store
+                    .set_meta(&format!("curve_checked:{isin}"), &d.to_string())
+            {
+                tracing::warn!("database: {e}");
+            }
         }
+    }
+
+    /// Listings whose bars mark the times worth estimating at: the fund's own
+    /// holdings and alternative listings, or its proxies without holdings.
+    fn own_symbols(f: &FundState) -> Vec<Symbol> {
+        match &f.snapshot {
+            Some(_) => f
+                .listings
+                .iter()
+                .flatten()
+                .map(|l| l.symbol.clone())
+                .chain(f.alts.iter().flatten().cloned())
+                .collect(),
+            None => f.model.iter().flat_map(|m| m.symbols.clone()).collect(),
+        }
+    }
+
+    /// Fetch long NAV history once per fund (one fund per step), for the
+    /// history view. Returns whether more funds are waiting.
+    async fn load_history(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> bool {
+        // Only funds whose regular NAV fetch found a source.
+        let eligible = |f: &FundState| !f.history_checked && f.last_nav.is_some();
+        let Some(i) = self.funds.iter().position(eligible) else {
+            return false;
+        };
+        let isin = self.funds[i].spec.isin;
+        let key = format!("nav_history:{isin}");
+        if matches!(self.sources.store.meta(&key), Ok(Some(_))) {
+            self.funds[i].history_checked = true;
+            return self.funds.iter().any(eligible);
+        }
+        let f = &self.funds[i];
+        let order = self.cfg.nav_order(&f.cfg).to_vec();
+        let query = f.cfg.query();
+        let name = f.spec.name.clone();
+        let today = now.date_naive();
+        self.set_activity(Some(format!("Fetching NAV history for {name}")), publish);
+        let result = self
+            .sources
+            .navs
+            .fetch(&query, &order, today - TimeDelta::days(365 * HISTORY_YEARS))
+            .await;
+        // Tried once per run; remembered only when a source answered.
+        self.funds[i].history_checked = true;
+        if let Some(source) = result.source_id {
+            tracing::info!(fund = %isin, n = result.navs.len(), %source, "fetched NAV history");
+            let stored = self.sources.store.put_navs(&isin, &source, &result.navs);
+            if let Err(e) = stored.and_then(|_| self.sources.store.set_meta(&key, &today.to_string())) {
+                tracing::warn!("database: {e}");
+            }
+        }
+        self.funds.iter().any(eligible)
     }
 
     /// Fill in published returns for final estimates and re-tune each fund
@@ -1196,6 +1311,21 @@ impl Engine {
                 );
             }
             f.tuning = tuning;
+            f.windows = finals
+                .iter()
+                .map(|x| {
+                    let v = &f.spec.valuation;
+                    let end = v.instant_on(x.nav_date);
+                    let start = f
+                        .previous_valuation_day(cal, x.nav_date)
+                        .map_or(end - TimeDelta::days(1), |p| v.instant_on(p));
+                    ValuationWindow {
+                        nav_date: x.nav_date,
+                        start,
+                        end,
+                    }
+                })
+                .collect();
             f.finals = finals;
         }
     }
@@ -1287,6 +1417,7 @@ impl Engine {
                     accuracy: (!f.finals.is_empty()).then(|| AccuracyView {
                         tuning: f.tuning.clone(),
                         days: f.finals.clone(),
+                        windows: f.windows.clone(),
                     }),
                     model: f.model.as_ref().map(|m| ModelInfo {
                         symbols: m.symbols.iter().map(Symbol::to_string).collect(),
@@ -1485,6 +1616,19 @@ fn gaps(r: DateTime<Utc>, stored: &[DateTime<Utc>], now: DateTime<Utc>, min_gap:
 
 /// The quote currency of a `USD{CCY}=X` FX symbol.
 /// `symbols` plus the USD→currency FX symbols for `currencies`.
+/// End times of the bars at `interval` of `symbols`.
+fn bar_ends<'a>(
+    bars: &'a HashMap<Symbol, PriceHistory>,
+    symbols: &'a [Symbol],
+    interval: Interval,
+) -> impl Iterator<Item = DateTime<Utc>> + 'a {
+    let step = TimeDelta::from_std(interval.duration()).unwrap_or_default();
+    symbols
+        .iter()
+        .filter_map(move |s| bars.get(s).filter(|h| h.interval == interval))
+        .flat_map(move |h| h.bars.iter().map(move |b| b.ts + step))
+}
+
 fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symbol> {
     let fx = currencies
         .iter()

@@ -3,26 +3,17 @@
 Improvements, roughly in order of value. Each item names where the work goes (see
 [ARCHITECTURE.md](ARCHITECTURE.md)). Effort: **S** about a session, **M** a few sessions, **L** a stage of its own.
 
-## 1. Fund history view (requested) — M
+## 1. Fund history view
 
-Show each fund's history, not just today.
+Done: the History tab (NAV chart over 1M–Max, compare funds, trailing returns with volatility and drawdown, past
+days' intraday curves against the published NAV), 10 years of NAVs fetched once per fund, curves stored by replays.
+Follow-ups:
 
-* **NAV chart** with ranges 1M / 3M / YTD / 1Y / 3Y / Max, as % change from the start of the range.
-* **Returns table**: 1 day, 1 week, 1 month, 3 months, YTD, 1 year, 3 years (annualised), plus max drawdown and
-  volatility.
-* **Compare**: plot several funds (or a fund against its proxy/benchmark, e.g. ACWI) on one normalised chart.
-* **Past days**: pick a date to see that day's intraday estimate curve next to the NAV that was published.
-* **Estimate vs. NAV per day** already exists in the accuracy section; link it to the chosen range.
-
-Data: the `navs` table holds about 400 days (`NAV_HISTORY_DAYS`). For longer ranges, fetch the full series once from
-Avanza (`AvanzaClient::chart` takes any from/to) or Yahoo daily bars, then keep it updated. Intraday estimates are
-already stored per fund in `estimates_intraday`.
-
-Design: history is too large to copy into every `Snapshot`. Either the app opens its own read-only `Store`
-connection (SQLite WAL allows a concurrent reader) and queries when a range is picked, or a new `Command::History`
-asks the engine and answers on a channel. The read-only connection is simpler. Return maths (series alignment,
-drawdown, annualising) belongs in `core` (`core/src/series.rs`); the view goes in a new `app/src/history.rs`, shown
-as a tab in the fund detail.
+* **Compare in one currency — S.** Comparisons use each fund's NAV currency; convert to the base currency with
+  daily FX bars so SEK and USD funds compare fairly.
+* **Benchmarks — S.** Plot the fund's proxy (e.g. ACWI) or any Yahoo symbol next to it, from daily bars.
+* **Older past days — M.** Curves exist for days the app ran plus the replay window (`REPLAY_DAYS`); hourly bars
+  could extend this to about two years at a coarser resolution.
 
 ## 2. Accuracy
 

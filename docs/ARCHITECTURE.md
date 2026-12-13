@@ -32,8 +32,11 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   resolution), `refresh_seconds` while a relevant market is open, otherwise until the next market open or valuation
   instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine.
 * The engine publishes an immutable `Snapshot` (`engine/src/view.rs`) after each phase and at the end of a step.
-  **The UI reads only the Snapshot.** To show something new, add it to `FundView`/`EngineStatus` and fill it in
+  **The UI reads the Snapshot.** To show something new, add it to `FundView`/`EngineStatus` and fill it in
   `Engine::snapshot` (`engine/src/engine.rs`).
+* The one exception is history, which is too large for every snapshot: the History tab (`app/src/history.rs`)
+  reads the database through `Store::open_reader` (no migrations, `query_only`), caching results until
+  `EngineStatus::last_update` changes. It needs the engine to have created the database first and retries if not.
 
 ## One engine step
 
@@ -48,9 +51,10 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 | `update_references` | Prices at the fund's last valuation instant `R`, stored in `reference_prices`. | `engine::pricing` |
 | `poll_prices` | Latest quotes and FX for symbols whose market is open (Yahoo spark, batched). | `QuoteSource::latest` |
 | `backfill` | Fills gaps in today's intraday series from bars, flagged `backfilled`. | `Engine::fetch_bars` |
-| `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from 15-minute bars (`REPLAY_DAYS`). | `estimates_final` |
+| `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from 15-minute bars (`REPLAY_DAYS`). Replays also store the day's curve (an estimate per 15-minute bar end) as backfilled intraday points; days already attempted are tracked in `meta` (`curve_checked:<ISIN>`). | `estimates_final`, `estimates_intraday` |
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
+| `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
 
 ## The estimate
 
@@ -76,7 +80,8 @@ market's last close before that time); parsing and instant maths are in `core/sr
 ## Storage
 
 SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `resolutions`, `holdings_snapshots`
-(JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`.
+(JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`, `meta`
+(key/value facts the engine remembers between runs).
 
 Schema changes: **append** a new SQL string to `MIGRATIONS`; never edit an existing one. `schema_version` is the
 number of migrations applied. Add the column to the matching struct (`IntradayPoint`, `FinalEstimate`) and to the
@@ -111,8 +116,12 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 
 ## UI
 
-* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid, fund detail (headline, intraday `chart`,
-  `contributors`, currency effect, modelled part, `accuracy` section with charts and table).
+* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid, and the fund detail: a header (headline estimate,
+  holdings, last NAV, proxy model) over three tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
+  **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
+* `app/src/history.rs`: the History tab — NAV chart over a range with other funds to compare, trailing returns
+  (maths in `core/src/series.rs`: `Period`, `period_return`, `rebase`, `stats`), and past days' intraday curves
+  against the published NAV (windows from `AccuracyView::windows`).
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.

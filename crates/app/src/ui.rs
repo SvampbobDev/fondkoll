@@ -12,11 +12,12 @@ use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot};
 
+use crate::history::HistoryView;
 use crate::settings::Settings;
 
-const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
-const RED: Color32 = Color32::from_rgb(235, 90, 90);
-const MUTED: Color32 = Color32::from_gray(150);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
+pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 90);
+pub(crate) const MUTED: Color32 = Color32::from_gray(150);
 const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
 
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
@@ -37,17 +38,29 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
             Ok(Box::new(FondkollApp {
                 engine,
                 selected: None,
+                tab: DetailTab::Today,
                 settings: Settings::default(),
+                history: HistoryView::default(),
             }))
         }),
     )
     .map_err(|e| e.to_string())
 }
 
+/// Sections of the fund detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailTab {
+    Today,
+    History,
+    Accuracy,
+}
+
 struct FondkollApp {
     engine: EngineHandle,
     selected: Option<Isin>,
+    tab: DetailTab,
     settings: Settings,
+    history: HistoryView,
 }
 
 impl eframe::App for FondkollApp {
@@ -91,7 +104,34 @@ impl eframe::App for FondkollApp {
                     .and_then(|i| snap.funds.iter().find(|f| f.isin == i))
                     .or(snap.funds.first());
                 if let Some(f) = selected {
-                    detail(ui, f);
+                    detail_header(ui, f);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        for (t, label) in [
+                            (DetailTab::Today, "Today"),
+                            (DetailTab::History, "History"),
+                            (DetailTab::Accuracy, "Accuracy"),
+                        ] {
+                            ui.selectable_value(&mut self.tab, t, label);
+                        }
+                    });
+                    ui.separator();
+                    match self.tab {
+                        DetailTab::Today => today(ui, f),
+                        DetailTab::History => {
+                            let db = self.engine.config().database_path();
+                            self.history.show(ui, &snap, f, db);
+                        }
+                        DetailTab::Accuracy => match &f.accuracy {
+                            Some(a) => accuracy(ui, f, a),
+                            None => {
+                                ui.label(
+                                    RichText::new("No final estimates yet: they are recorded at each valuation point.")
+                                        .color(MUTED),
+                                );
+                            }
+                        },
+                    }
                 }
             });
         });
@@ -206,7 +246,8 @@ impl FondkollApp {
     }
 }
 
-fn detail(ui: &mut Ui, f: &FundView) {
+/// Name, headline estimate and the facts behind it.
+fn detail_header(ui: &mut Ui, f: &FundView) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.heading(&f.name);
@@ -305,26 +346,22 @@ fn detail(ui: &mut Ui, f: &FundView) {
             .color(MUTED),
         );
     }
+}
 
-    ui.add_space(8.0);
+/// Today's intraday chart, contributors and breakdowns.
+fn today(ui: &mut Ui, f: &FundView) {
     chart(ui, f);
     ui.add_space(8.0);
-
     if let Some(e) = &f.estimate {
         ui.columns(2, |cols| {
             contributors(&mut cols[0], e);
             breakdowns(&mut cols[1], f, e);
         });
     }
-    if let Some(a) = &f.accuracy {
-        ui.add_space(12.0);
-        accuracy(ui, f, a);
-    }
 }
 
 /// Final estimates against published NAVs, and what was tuned from them.
 fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
-    ui.label(RichText::new("Accuracy").strong());
     let t = &a.tuning;
     let replayed = a.days.iter().filter(|d| d.replayed).count();
     let mut text = match &t.stats {
@@ -705,11 +742,11 @@ fn status_text(s: SignalStatus) -> RichText {
     RichText::new(s.label()).small().color(color)
 }
 
-fn pct(x: f64, digits: usize) -> String {
+pub(crate) fn pct(x: f64, digits: usize) -> String {
     format!("{:+.*}%", digits, x * 100.0)
 }
 
-fn signed(x: f64, digits: usize) -> RichText {
+pub(crate) fn signed(x: f64, digits: usize) -> RichText {
     let color = if x > 0.0 {
         GREEN
     } else if x < 0.0 {
@@ -720,11 +757,11 @@ fn signed(x: f64, digits: usize) -> RichText {
     RichText::new(pct(x, digits)).color(color)
 }
 
-fn local(t: DateTime<Utc>, fmt: &str) -> String {
+pub(crate) fn local(t: DateTime<Utc>, fmt: &str) -> String {
     t.with_timezone(&Local).format(fmt).to_string()
 }
 
-fn local_ts(secs: f64, fmt: &str) -> String {
+pub(crate) fn local_ts(secs: f64, fmt: &str) -> String {
     Local
         .timestamp_opt(secs as i64, 0)
         .single()

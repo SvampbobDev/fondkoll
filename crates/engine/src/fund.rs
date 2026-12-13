@@ -15,7 +15,7 @@ use fondkoll_data::{
 };
 
 use crate::accuracy::Tuning;
-use crate::view::{EstimateView, NavInfo};
+use crate::view::{EstimateView, NavInfo, ValuationWindow};
 
 /// Lookup tables shared by all funds.
 #[derive(Debug, Default)]
@@ -65,8 +65,12 @@ pub struct FundState {
     pub tuning: Tuning,
     /// Final estimates, oldest first, with published returns where known.
     pub finals: Vec<FinalEstimate>,
+    /// Valuation window of each entry in `finals`.
+    pub windows: Vec<ValuationWindow>,
     /// Latest valuation day whose final estimate has been recorded or replayed.
     pub finals_checked: Option<NaiveDate>,
+    /// Long NAV history has been fetched (or found already stored).
+    pub history_checked: bool,
     pub estimate: Option<EstimateView>,
     pub problem: Option<String>,
 }
@@ -121,7 +125,9 @@ impl FundState {
             backfilled_for: None,
             tuning: Tuning::default(),
             finals: Vec::new(),
+            windows: Vec::new(),
             finals_checked: None,
+            history_checked: false,
             estimate: None,
             problem: None,
         }

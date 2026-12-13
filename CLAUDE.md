@@ -31,7 +31,8 @@ stdout is not visible; use `--once` for console output.
 ## Rules that are easy to break
 
 * `core` stays free of I/O, async and tokio.
-* The UI only reads the engine's `Snapshot`; new data reaches the UI through `engine/src/view.rs`.
+* The UI reads the engine's `Snapshot`; new data reaches the UI through `engine/src/view.rs`. Only the History tab
+  reads the database directly, through the read-only `Store::open_reader`.
 * SQLite migrations are append-only (`MIGRATIONS` in `data/src/store.rs`).
 * API keys and the SEC User-Agent come only from `fondkoll.toml` or environment variables (`[api]`), are held as
   `Secret` and are never logged or hard-coded. Requests to Yahoo/Avanza use the generic `BROWSER_USER_AGENT`.
