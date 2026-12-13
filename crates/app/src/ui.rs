@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use eframe::egui::{self, Color32, RichText, Ui};
-use egui_plot::{HLine, HoverPosition, Line, LineStyle, Plot, PlotPoints};
+use egui_plot::{
+    Bar, BarChart, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points, uniform_grid_spacer,
+};
 use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
-use fondkoll_engine::{EngineHandle, EstimateView, FundView, Snapshot};
+use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot};
 
 const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
 const RED: Color32 = Color32::from_rgb(235, 90, 90);
@@ -123,7 +125,7 @@ impl FondkollApp {
     fn overview(&mut self, ui: &mut Ui, snap: &Snapshot) {
         egui::Grid::new("overview")
             .striped(true)
-            .num_columns(8)
+            .num_columns(9)
             .spacing([18.0, 6.0])
             .show(ui, |ui| {
                 for h in [
@@ -133,6 +135,7 @@ impl FondkollApp {
                     "FX",
                     "Coverage",
                     "Confidence",
+                    "Typical error",
                     "Holdings",
                     "Updated",
                 ] {
@@ -164,6 +167,12 @@ impl FondkollApp {
                             }
                         }
                     }
+                    match f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error) {
+                        Some(te) => ui
+                            .label(format!("±{:.2}%", te * 100.0))
+                            .on_hover_text("Recent root-mean-square error of final estimates against published NAVs"),
+                        None => ui.label(RichText::new("–").color(MUTED)),
+                    };
                     match &f.holdings {
                         Some(h) => ui.label(format!("{} {}", h.source_id, h.as_of)),
                         None => ui.label(RichText::new("none").color(MUTED)),
@@ -207,6 +216,12 @@ fn detail(ui: &mut Ui, f: &FundView) {
                         ui.label(format!("Coverage {:.1}%", e.coverage * 100.0));
                         ui.label("·");
                         confidence_label(ui, e);
+                        if let Some(x) = e.expected_error {
+                            ui.label("·");
+                            ui.label(format!("typical error ±{:.2}%", x * 100.0)).on_hover_text(
+                                "Recent error of final estimates against published NAVs, scaled by today's confidence",
+                            );
+                        }
                     });
                 });
             });
@@ -276,11 +291,185 @@ fn detail(ui: &mut Ui, f: &FundView) {
     chart(ui, f);
     ui.add_space(8.0);
 
-    let Some(e) = &f.estimate else { return };
-    ui.columns(2, |cols| {
-        contributors(&mut cols[0], e);
-        breakdowns(&mut cols[1], f, e);
-    });
+    if let Some(e) = &f.estimate {
+        ui.columns(2, |cols| {
+            contributors(&mut cols[0], e);
+            breakdowns(&mut cols[1], f, e);
+        });
+    }
+    if let Some(a) = &f.accuracy {
+        ui.add_space(12.0);
+        accuracy(ui, f, a);
+    }
+}
+
+/// Final estimates against published NAVs, and what was tuned from them.
+fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
+    ui.label(RichText::new("Accuracy").strong());
+    let t = &a.tuning;
+    let replayed = a.days.iter().filter(|d| d.replayed).count();
+    let mut text = match &t.stats {
+        Some(s) => format!(
+            "{} days with a published NAV · mean abs. error {:.3}% · RMSE {:.3}% · bias {:+.3}% · direction right {} · correlation {}",
+            s.n,
+            s.mean_abs_error * 100.0,
+            s.rmse * 100.0,
+            s.mean_error * 100.0,
+            s.direction_hit_rate
+                .map_or("–".into(), |h| format!("{:.0}%", h * 100.0)),
+            s.correlation.map_or("–".into(), |c| format!("{c:.2}")),
+        ),
+        None => format!("{} final estimates, none with a published NAV yet", a.days.len()),
+    };
+    if t.outliers > 0 {
+        text.push_str(&format!(" · {} outlier days left out", t.outliers));
+    }
+    ui.label(RichText::new(text).color(MUTED));
+    let mut notes = Vec::new();
+    if replayed > 0 {
+        notes.push(format!(
+            "{replayed} of {} days replayed from 15-minute bars with today's holdings",
+            a.days.len()
+        ));
+    }
+    if let Some(te) = t.tracking_error {
+        notes.push(format!("tracking error ±{:.3}% feeds the confidence score", te * 100.0));
+    }
+    if t.residual_beta != 1.0 {
+        notes.push(format!("modelled part tuned ×{:.2}", t.residual_beta));
+    }
+    if !notes.is_empty() {
+        ui.label(RichText::new(notes.join(" · ")).color(MUTED));
+    }
+
+    let days: Vec<_> = a.days.iter().filter(|d| d.actual.is_some()).collect();
+    if days.is_empty() {
+        return;
+    }
+    // Valuation days side by side, labelled by date.
+    let dates: Vec<String> = days.iter().map(|d| d.nav_date.format("%d %b").to_string()).collect();
+    let label = move |x: f64| {
+        let i = x.round();
+        if (x - i).abs() < 0.01 && i >= 0.0 {
+            dates.get(i as usize).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        }
+    };
+    let label2 = label.clone();
+    let est: Vec<[f64; 2]> = days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| [i as f64, d.estimated * 100.0])
+        .collect();
+    let act: Vec<[f64; 2]> = days
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| Some([i as f64, d.actual? * 100.0]))
+        .collect();
+    // Whole percents at both ends so the axis gets labels.
+    let span = est
+        .iter()
+        .chain(&act)
+        .fold(0.0_f64, |m, p| m.max(p[1].abs()))
+        .ceil()
+        .max(1.0);
+    Plot::new(("accuracy", f.isin.to_string()))
+        .height(200.0)
+        .include_y(span)
+        .include_y(-span)
+        // Grid at 0.5/1/2 percent, so a few percent get labels.
+        .y_grid_spacer(uniform_grid_spacer(|_| [0.5, 1.0, 2.0]))
+        .allow_scroll(false)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .legend(Legend::default())
+        .x_axis_formatter(move |m, _| label(m.value))
+        .y_axis_formatter(|m, _| format!("{:+.1}%", m.value))
+        .show(ui, |p| {
+            p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
+            p.line(
+                Line::new("Published NAV", PlotPoints::from(act.clone()))
+                    .color(MUTED)
+                    .width(1.5),
+            );
+            p.points(
+                Points::new("Published NAV", PlotPoints::from(act))
+                    .color(MUTED)
+                    .radius(2.5),
+            );
+            p.line(
+                Line::new("Final estimate", PlotPoints::from(est.clone()))
+                    .color(GREEN)
+                    .width(1.5),
+            );
+            p.points(
+                Points::new("Final estimate", PlotPoints::from(est))
+                    .color(GREEN)
+                    .radius(2.5),
+            );
+        });
+    let bars: Vec<Bar> = days
+        .iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let e = (d.estimated - d.actual?) * 100.0;
+            let fill = if d.replayed { AMBER.gamma_multiply(0.6) } else { AMBER };
+            Some(Bar::new(i as f64, e).width(0.6).fill(fill).name(d.nav_date.to_string()))
+        })
+        .collect();
+    let te = t.tracking_error.map(|x| x * 100.0);
+    Plot::new(("errors", f.isin.to_string()))
+        .height(120.0)
+        .allow_scroll(false)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .include_y(0.0)
+        .x_axis_formatter(move |m, _| label2(m.value))
+        .y_axis_formatter(|m, _| format!("{:+.2}%", m.value))
+        .show(ui, |p| {
+            p.bar_chart(BarChart::new("Error (estimate − NAV)", bars).color(AMBER));
+            if let Some(te) = te {
+                for y in [te, -te] {
+                    p.hline(
+                        HLine::new("Tracking error", y)
+                            .color(MUTED)
+                            .style(LineStyle::dashed_loose()),
+                    );
+                }
+            }
+        });
+
+    egui::Grid::new(("accuracy_days", f.isin.to_string()))
+        .striped(true)
+        .spacing([14.0, 3.0])
+        .show(ui, |ui| {
+            for h in ["Day", "Estimate", "NAV", "Error", "Confidence", ""] {
+                ui.label(RichText::new(h).small().color(MUTED));
+            }
+            ui.end_row();
+            for d in a.days.iter().rev().take(10) {
+                ui.label(d.nav_date.format("%a %d %b").to_string());
+                ui.label(signed(d.estimated, 2));
+                match d.actual {
+                    Some(x) => {
+                        ui.label(signed(x, 2));
+                        ui.label(pct(d.estimated - x, 3));
+                    }
+                    None => {
+                        ui.label(RichText::new("pending").color(MUTED));
+                        ui.label("");
+                    }
+                }
+                ui.label(format!("{:.0}%", d.confidence * 100.0));
+                ui.label(
+                    RichText::new(if d.replayed { "replayed" } else { "" })
+                        .small()
+                        .color(MUTED),
+                );
+                ui.end_row();
+            }
+        });
 }
 
 fn chart(ui: &mut Ui, f: &FundView) {

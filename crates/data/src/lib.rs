@@ -24,7 +24,7 @@ pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain};
 pub use config::{Config, CountryProxies, Credentials, FundConfig, Secret};
 pub use error::{DataError, Result};
 pub use nav::{NavChain, NavChainResult};
-pub use store::{FinalEstimate, IntradayPoint, Store};
+pub use store::{FinalEstimate, IntradayPoint, ResidualPart, Store};
 pub use traits::{FxSource, HoldingsSource, MarketCalendar, NavSource, QuoteSource, SymbolResolver};
 pub use types::*;
 pub use yahoo::YahooSource;

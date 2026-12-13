@@ -86,6 +86,17 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (ref_ts, symbol)
     ) WITHOUT ROWID;
     ",
+    // 3: the modelled part of each estimate (for tuning) and replayed finals
+    "
+    ALTER TABLE estimates_intraday ADD COLUMN residual_weight REAL NOT NULL DEFAULT 0;
+    ALTER TABLE estimates_intraday ADD COLUMN residual_return REAL NOT NULL DEFAULT 0;
+    ALTER TABLE estimates_intraday ADD COLUMN residual_beta REAL NOT NULL DEFAULT 1;
+    ALTER TABLE estimates_final ADD COLUMN coverage REAL NOT NULL DEFAULT 0;
+    ALTER TABLE estimates_final ADD COLUMN residual_weight REAL NOT NULL DEFAULT 0;
+    ALTER TABLE estimates_final ADD COLUMN residual_return REAL NOT NULL DEFAULT 0;
+    ALTER TABLE estimates_final ADD COLUMN residual_beta REAL NOT NULL DEFAULT 1;
+    ALTER TABLE estimates_final ADD COLUMN replayed INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// One point of a fund's intraday estimate series.
@@ -102,6 +113,35 @@ pub struct IntradayPoint {
     pub confidence: f64,
     /// Reconstructed after the fact from history rather than computed live.
     pub backfilled: bool,
+    pub residual: ResidualPart,
+}
+
+/// The modelled part of an estimate: undisclosed weight and holdings
+/// without a price, valued by a model rather than holding by holding.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResidualPart {
+    pub weight: f64,
+    /// The model's return for it before tuning, in the NAV currency.
+    pub raw_return: f64,
+    /// Tuning factor applied: the estimate used `beta × raw_return`.
+    pub beta: f64,
+}
+
+impl Default for ResidualPart {
+    fn default() -> Self {
+        ResidualPart {
+            weight: 0.0,
+            raw_return: 0.0,
+            beta: 1.0,
+        }
+    }
+}
+
+impl ResidualPart {
+    /// What the modelled part added to the estimate.
+    pub fn contribution(&self) -> f64 {
+        self.weight * self.beta * self.raw_return
+    }
 }
 
 /// The estimate made at a valuation point and, once published, the actual
@@ -112,6 +152,17 @@ pub struct FinalEstimate {
     pub estimated: f64,
     pub actual: Option<f64>,
     pub confidence: f64,
+    pub coverage: f64,
+    pub residual: ResidualPart,
+    /// Reconstructed from price history rather than recorded live.
+    pub replayed: bool,
+}
+
+impl FinalEstimate {
+    /// The estimate without its modelled part.
+    pub fn priced(&self) -> f64 {
+        self.estimated - self.residual.contribution()
+    }
 }
 
 #[derive(Debug)]
@@ -401,8 +452,9 @@ impl Store {
         {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR REPLACE INTO estimates_intraday
-                 (fund_isin, ts, nav_return, base_return, fx_return, coverage, confidence, backfilled)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (fund_isin, ts, nav_return, base_return, fx_return, coverage, confidence, backfilled,
+                  residual_weight, residual_return, residual_beta)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             for p in points {
                 stmt.execute(params![
@@ -413,7 +465,10 @@ impl Store {
                     p.fx_return,
                     p.coverage,
                     p.confidence,
-                    p.backfilled
+                    p.backfilled,
+                    p.residual.weight,
+                    p.residual.raw_return,
+                    p.residual.beta
                 ])?;
             }
         }
@@ -424,7 +479,8 @@ impl Store {
     pub fn intraday(&self, fund: &Isin, range: TimeRange) -> Result<Vec<IntradayPoint>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT ts, nav_return, base_return, fx_return, coverage, confidence, backfilled
+            "SELECT ts, nav_return, base_return, fx_return, coverage, confidence, backfilled,
+                    residual_weight, residual_return, residual_beta
              FROM estimates_intraday WHERE fund_isin = ?1 AND ts BETWEEN ?2 AND ?3 ORDER BY ts",
         )?;
         let rows = stmt.query_map(params![fund.as_str(), ts(range.start), ts(range.end)], |r| {
@@ -436,6 +492,11 @@ impl Store {
                 coverage: r.get(4)?,
                 confidence: r.get(5)?,
                 backfilled: r.get(6)?,
+                residual: ResidualPart {
+                    weight: r.get(7)?,
+                    raw_return: r.get(8)?,
+                    beta: r.get(9)?,
+                },
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -445,13 +506,30 @@ impl Store {
     /// for that day is kept.
     pub fn put_final(&self, fund: &Isin, f: &FinalEstimate) -> Result<()> {
         self.conn().execute(
-            "INSERT INTO estimates_final (fund_isin, nav_date, estimated, actual, confidence)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO estimates_final (fund_isin, nav_date, estimated, actual, confidence, coverage,
+                                          residual_weight, residual_return, residual_beta, replayed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (fund_isin, nav_date) DO UPDATE SET
                estimated = excluded.estimated,
                confidence = excluded.confidence,
+               coverage = excluded.coverage,
+               residual_weight = excluded.residual_weight,
+               residual_return = excluded.residual_return,
+               residual_beta = excluded.residual_beta,
+               replayed = excluded.replayed,
                actual = COALESCE(excluded.actual, estimates_final.actual)",
-            params![fund.as_str(), date(f.nav_date), f.estimated, f.actual, f.confidence],
+            params![
+                fund.as_str(),
+                date(f.nav_date),
+                f.estimated,
+                f.actual,
+                f.confidence,
+                f.coverage,
+                f.residual.weight,
+                f.residual.raw_return,
+                f.residual.beta,
+                f.replayed
+            ],
         )?;
         Ok(())
     }
@@ -469,7 +547,9 @@ impl Store {
     pub fn finals(&self, fund: &Isin, since: NaiveDate) -> Result<Vec<FinalEstimate>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT nav_date, estimated, actual, confidence FROM estimates_final
+            "SELECT nav_date, estimated, actual, confidence, coverage,
+                    residual_weight, residual_return, residual_beta, replayed
+             FROM estimates_final
              WHERE fund_isin = ?1 AND nav_date >= ?2 ORDER BY nav_date",
         )?;
         let rows = stmt.query_map(params![fund.as_str(), date(since)], |r| {
@@ -478,6 +558,13 @@ impl Store {
                 estimated: r.get(1)?,
                 actual: r.get(2)?,
                 confidence: r.get(3)?,
+                coverage: r.get(4)?,
+                residual: ResidualPart {
+                    weight: r.get(5)?,
+                    raw_return: r.get(6)?,
+                    beta: r.get(7)?,
+                },
+                replayed: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -709,6 +796,11 @@ mod tests {
             coverage: 0.95,
             confidence: 0.8,
             backfilled,
+            residual: ResidualPart {
+                weight: 0.2,
+                raw_return: 0.01,
+                beta: 0.9,
+            },
         };
         s.put_intraday(&isin(), &[p(0, true), p(1, false), p(2, false)])
             .unwrap();
@@ -728,6 +820,13 @@ mod tests {
             estimated: 0.0123,
             actual: None,
             confidence: 0.7,
+            coverage: 0.8,
+            residual: ResidualPart {
+                weight: 0.2,
+                raw_return: 0.01,
+                beta: 0.9,
+            },
+            replayed: true,
         };
         s.put_final(&isin(), &f).unwrap();
         assert!(s.set_actual(&isin(), d("2026-12-11"), 0.0118).unwrap());
@@ -737,6 +836,9 @@ mod tests {
         let finals = s.finals(&isin(), d("2026-01-01")).unwrap();
         assert_eq!(finals.len(), 1);
         assert_eq!((finals[0].estimated, finals[0].actual), (0.0125, Some(0.0118)));
+        assert_eq!(finals[0].residual, f.residual);
+        assert!(finals[0].replayed);
+        assert!((finals[0].priced() - (0.0125 - 0.2 * 0.9 * 0.01)).abs() < 1e-15);
     }
 
     #[tokio::test]

@@ -22,7 +22,7 @@ use fondkoll_core::{
     AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, Holding,
     PriceSignal, ResidualSignal, SignalStatus, Symbol,
 };
-use fondkoll_data::{CountryProxies, IntradayPoint};
+use fondkoll_data::{CountryProxies, IntradayPoint, ResidualPart};
 
 use crate::fund::FundState;
 use crate::pricing::{self, NoSignal, PriceView, ReferenceData, SignalInput};
@@ -256,6 +256,18 @@ impl ModelContext<'_> {
             },
         };
 
+        // Tuning from past errors rescales the modelled part.
+        let beta = f.tuning.residual_beta;
+        let residual = residual.map(|(r, method)| {
+            (
+                ResidualSignal {
+                    nav_return: r.nav_return * beta,
+                    quality: r.quality,
+                },
+                r.nav_return,
+                method,
+            )
+        });
         let input = EstimateInput {
             nav_currency: f.spec.nav_currency,
             base_currency: self.base_currency,
@@ -265,16 +277,16 @@ impl ModelContext<'_> {
             weights: None,
             fx_reference: &self.reference.fx,
             fx_now: prices.fx(),
-            residual: residual.as_ref().map(|(r, _)| *r),
+            residual: residual.as_ref().map(|(r, ..)| *r),
         };
         let est = Estimate::compute(&input).map_err(|e| e.to_string())?;
         let confidence = Confidence::score(&ConfidenceInputs {
             coverage: est.coverage,
             residual_weight: est.residual_weight,
-            residual_quality: residual.as_ref().map_or(0.0, |(r, _)| r.quality),
+            residual_quality: residual.as_ref().map_or(0.0, |(r, ..)| r.quality),
             live_share: est.live_share(),
             holdings_age_days: f.snapshot.as_ref().map(|s| s.age_days(at.date_naive())),
-            tracking_error: None,
+            tracking_error: f.tuning.tracking_error,
             missing_fx: !est.missing_fx.is_empty(),
         });
 
@@ -322,10 +334,13 @@ impl ModelContext<'_> {
             by_region: by_weight(by_region),
             by_currency: by_weight(by_currency),
             missing_fx: est.missing_fx.clone(),
-            residual: residual.map(|(r, method)| ResidualView {
+            expected_error: f.tuning.expected_error(confidence.score),
+            residual: residual.map(|(r, raw, method)| ResidualView {
                 weight: est.residual_weight,
                 contribution: est.residual_contribution,
                 nav_return: r.nav_return,
+                raw_return: raw,
+                beta,
                 method,
                 quality: r.quality,
             }),
@@ -343,6 +358,14 @@ pub fn point(view: &EstimateView, ts: DateTime<Utc>, backfilled: bool) -> Intrad
         coverage: view.coverage,
         confidence: view.confidence.score,
         backfilled,
+        residual: view
+            .residual
+            .as_ref()
+            .map_or_else(ResidualPart::default, |r| ResidualPart {
+                weight: r.weight,
+                raw_return: r.raw_return,
+                beta: r.beta,
+            }),
     }
 }
 

@@ -6,6 +6,7 @@
 //! immutable [`Snapshot`]s over a `watch` channel. The UI reads the latest
 //! snapshot each frame and sends [`Command`]s back.
 
+pub mod accuracy;
 mod engine;
 mod fund;
 mod model;
@@ -19,10 +20,11 @@ use chrono::Utc;
 use fondkoll_data::Config;
 use tokio::sync::{mpsc, watch};
 
+pub use accuracy::Tuning;
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
 pub use view::{
-    ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region, ResidualView,
-    Snapshot,
+    AccuracyView, ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region,
+    ResidualView, Snapshot,
 };
 
 /// Requests from the UI.

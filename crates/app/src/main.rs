@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fondkoll_data::Config;
-use fondkoll_engine::{Snapshot, status_summary};
+use fondkoll_engine::{AccuracyView, Snapshot, status_summary};
 
 struct Args {
     config: Option<PathBuf>,
@@ -118,6 +118,51 @@ fn run_once(cfg: Config) -> ExitCode {
     }
 }
 
+fn print_accuracy(a: &AccuracyView) {
+    let t = &a.tuning;
+    let replayed = a.days.iter().filter(|d| d.replayed).count();
+    match &t.stats {
+        Some(s) => println!(
+            "  accuracy: {} days with NAV ({} replayed of {} recorded), mean abs error {:.3}%, RMSE {:.3}%, bias {:+.3}%, direction {}, correlation {}{}",
+            s.n,
+            replayed,
+            a.days.len(),
+            s.mean_abs_error * 100.0,
+            s.rmse * 100.0,
+            s.mean_error * 100.0,
+            s.direction_hit_rate
+                .map_or("-".into(), |h| format!("{:.0}%", h * 100.0)),
+            s.correlation.map_or("-".into(), |c| format!("{c:.2}")),
+            if t.outliers > 0 {
+                format!(", {} outlier days left out", t.outliers)
+            } else {
+                String::new()
+            }
+        ),
+        None => println!(
+            "  accuracy: {} final estimates, none with a published NAV yet",
+            a.days.len()
+        ),
+    }
+    if let Some(te) = t.tracking_error {
+        println!(
+            "  tuning: tracking error {:.3}%, modelled part ×{:.2}",
+            te * 100.0,
+            t.residual_beta
+        );
+    }
+    for d in a.days.iter().rev().take(5) {
+        println!(
+            "    {} estimate {:>7} actual {:>7} error {:>7}{}",
+            d.nav_date,
+            pct(d.estimated),
+            d.actual.map_or("-".into(), pct),
+            d.actual.map_or("-".into(), |a| pct(d.estimated - a)),
+            if d.replayed { "  (replayed)" } else { "" }
+        );
+    }
+}
+
 fn pct(x: f64) -> String {
     format!("{:+.2}%", x * 100.0)
 }
@@ -161,9 +206,12 @@ fn print_snapshot(snap: &Snapshot) {
         match &f.estimate {
             Some(e) => {
                 println!(
-                    "  estimate: {} in {}, {} in {} (local {}, FX {}), coverage {:.1}%, confidence {:.0}%",
+                    "  estimate: {} in {}{}, {} in {} (local {}, FX {}), coverage {:.1}%, confidence {:.0}%",
                     pct(e.nav_return),
                     f.nav_currency,
+                    e.expected_error
+                        .map(|x| format!(" ± {:.2}%", x * 100.0))
+                        .unwrap_or_default(),
                     pct(e.base_return),
                     f.base_currency,
                     pct(e.local_return),
@@ -174,12 +222,17 @@ fn print_snapshot(snap: &Snapshot) {
                 println!("  signals: {}", status_summary(e));
                 if let Some(r) = &e.residual {
                     println!(
-                        "  modelled part: {:.1}% by {} ({} → {:+.3}%), quality {:.2}",
+                        "  modelled part: {:.1}% by {} ({} → {:+.3}%), quality {:.2}{}",
                         r.weight * 100.0,
                         r.method,
                         pct(r.nav_return),
                         r.contribution * 100.0,
-                        r.quality
+                        r.quality,
+                        if r.beta == 1.0 {
+                            String::new()
+                        } else {
+                            format!(", tuned ×{:.2}", r.beta)
+                        }
                     );
                 }
                 println!("  top contributors:");
@@ -196,6 +249,9 @@ fn print_snapshot(snap: &Snapshot) {
                 }
             }
             None => println!("  no estimate yet"),
+        }
+        if let Some(a) = &f.accuracy {
+            print_accuracy(a);
         }
         if let Some(p) = &f.problem {
             println!("  problem: {p}");

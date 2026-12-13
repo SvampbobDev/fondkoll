@@ -3,15 +3,18 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
+use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc, Weekday};
 use fondkoll_core::{
     AssetClass, CountryCode, Currency, FundSpec, HoldingsSnapshot, Isin, LinearModel, SecurityId, Symbol,
     ValuationPoint,
 };
 use fondkoll_data::exchanges::{EXCHANGES, by_yahoo_symbol};
 use fondkoll_data::resolve::{CompositeResolver, ResolutionCache};
-use fondkoll_data::{Config, CountryProxies, FundConfig, Listing, ResolveRequest, SymbolResolver, TomlCalendar};
+use fondkoll_data::{
+    Config, CountryProxies, FinalEstimate, FundConfig, Listing, ResolveRequest, SymbolResolver, TomlCalendar,
+};
 
+use crate::accuracy::Tuning;
 use crate::view::{EstimateView, NavInfo};
 
 /// Lookup tables shared by all funds.
@@ -58,6 +61,12 @@ pub struct FundState {
     pub model_checked: Option<DateTime<Utc>>,
     /// Valuation instant whose gap in the intraday series has been filled.
     pub backfilled_for: Option<DateTime<Utc>>,
+    /// Learned from past estimates against published NAVs.
+    pub tuning: Tuning,
+    /// Final estimates, oldest first, with published returns where known.
+    pub finals: Vec<FinalEstimate>,
+    /// Latest valuation day whose final estimate has been recorded or replayed.
+    pub finals_checked: Option<NaiveDate>,
     pub estimate: Option<EstimateView>,
     pub problem: Option<String>,
 }
@@ -110,6 +119,9 @@ impl FundState {
             model: None,
             model_checked: None,
             backfilled_for: None,
+            tuning: Tuning::default(),
+            finals: Vec::new(),
+            finals_checked: None,
             estimate: None,
             problem: None,
         }
@@ -130,6 +142,32 @@ impl FundState {
             Some(mic) if cal.market(mic).is_some() => cal.is_trading_day(mic, d),
             _ => !matches!(d.weekday(), Weekday::Sat | Weekday::Sun),
         }
+    }
+
+    /// The valuation day before `d`.
+    pub fn previous_valuation_day(&self, cal: &TomlCalendar, d: NaiveDate) -> Option<NaiveDate> {
+        let v = &self.spec.valuation;
+        v.last_valuation_at_or_before(v.instant_on(d) - TimeDelta::seconds(1), |x| {
+            self.is_valuation_day(cal, x)
+        })
+    }
+
+    /// Valuation days from `since` whose instant is at or before `until`,
+    /// oldest first, with their instants.
+    pub fn valuations_between(
+        &self,
+        cal: &TomlCalendar,
+        since: NaiveDate,
+        until: DateTime<Utc>,
+    ) -> Vec<(NaiveDate, DateTime<Utc>)> {
+        let v = &self.spec.valuation;
+        since
+            .iter_days()
+            .take_while(|d| *d <= until.date_naive() + TimeDelta::days(1))
+            .filter(|d| self.is_valuation_day(cal, *d))
+            .map(|d| (d, v.instant_on(d)))
+            .filter(|(_, at)| *at <= until)
+            .collect()
     }
 
     /// The last valuation instant at or before `now` (the reference) and the
@@ -303,6 +341,30 @@ mod tests {
         let (last, next) = f.valuation_window(&cal, now);
         assert_eq!(last, Some("2026-12-23T15:00:00Z".parse().unwrap()));
         assert_eq!(next, Some("2026-12-28T15:00:00Z".parse().unwrap()));
+    }
+
+    #[test]
+    fn past_valuation_days_skip_holidays() {
+        let f = state();
+        let cal = TomlCalendar::bundled();
+        let d = |s: &str| s.parse::<NaiveDate>().unwrap();
+        // Stockholm is closed 24–25 Dec 2026; 23 Dec is the day before 28 Dec.
+        assert_eq!(f.previous_valuation_day(&cal, d("2026-12-28")), Some(d("2026-12-23")));
+        assert_eq!(f.previous_valuation_day(&cal, d("2026-12-22")), Some(d("2026-12-21")));
+        // Up to 28 Dec 15:30 UTC: 28 Dec's 16:00 CET (15:00 UTC) instant is included.
+        let until: DateTime<Utc> = "2026-12-28T15:30:00Z".parse().unwrap();
+        let days: Vec<NaiveDate> = f
+            .valuations_between(&cal, d("2026-12-21"), until)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect();
+        assert_eq!(
+            days,
+            [d("2026-12-21"), d("2026-12-22"), d("2026-12-23"), d("2026-12-28")]
+        );
+        // Before the instant the day is not included yet.
+        let early: DateTime<Utc> = "2026-12-28T14:00:00Z".parse().unwrap();
+        assert_eq!(f.valuations_between(&cal, d("2026-12-21"), early).len(), 3);
     }
 
     #[tokio::test]

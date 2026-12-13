@@ -10,7 +10,11 @@
 //!    since the last poll) and FX,
 //! 6. once per valuation period, fills the gap in the intraday series since
 //!    the last stored point from historical bars (flagged as backfilled),
-//! 7. computes estimates, stores an intraday point and publishes a snapshot.
+//! 7. records the final estimate of each past valuation day (the last
+//!    intraday point at the valuation instant, or replayed from 15-minute
+//!    bars when Fondkoll was not running), matches it with the published NAV
+//!    return and re-tunes the fund from that history,
+//! 8. computes estimates, stores an intraday point and publishes a snapshot.
 //!
 //! Between steps it sleeps `refresh_seconds` while a relevant market is open,
 //! otherwise until the next market open or valuation point (at most 15 min).
@@ -32,15 +36,16 @@ use fondkoll_data::nav::{AvanzaNavSource, EodhdNavSource, ManualNavSource, Yahoo
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{
-    AttemptOutcome, Config, FundQuery, FxSource, HoldingsChain, Interval, MarketCalendar, NavChain, PriceHistory,
-    QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar, YahooSource,
+    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, Interval, MarketCalendar, NavChain,
+    PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar, YahooSource,
 };
 use fondkoll_data::{Quote, avanza::AvanzaClient};
 
+use crate::accuracy::{self, Tuning};
 use crate::fund::{FundState, ProxyModel, RESOLVE_CHUNK, Tables};
 use crate::model::{self, MIN_MODEL_R2, ModelContext};
-use crate::pricing::{self, HistoricalPrices, LivePrices, ReferenceData};
-use crate::view::{EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot};
+use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
+use crate::view::{AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot};
 
 /// How often holdings sources are asked for a newer snapshot.
 const HOLDINGS_RECHECK: TimeDelta = TimeDelta::hours(24);
@@ -69,6 +74,13 @@ const MAX_ERRORS: usize = 8;
 
 /// Holdings source ids the engine handles itself rather than the chain.
 const ENGINE_HOLDINGS: &[&str] = &["proxy"];
+/// Past valuation days given a final estimate (replayed if not recorded).
+const REPLAY_DAYS: i64 = 28;
+/// A stored intraday point this close before the valuation instant is that
+/// day's final estimate.
+const FINAL_TOLERANCE: TimeDelta = TimeDelta::minutes(15);
+/// Accuracy history used for tuning and shown in the UI.
+const ACCURACY_DAYS: i64 = 180;
 
 /// Concrete data sources built from the config.
 pub struct Sources {
@@ -141,6 +153,10 @@ impl Sources {
         })
     }
 }
+
+/// A valuation day to replay: the day, the previous valuation instant and
+/// its own instant.
+type ReplayDay = (NaiveDate, DateTime<Utc>, DateTime<Utc>);
 
 /// Listings (with exchange) and currencies needed at one reference instant.
 type Needs = (HashMap<Symbol, Option<String>>, HashSet<Currency>);
@@ -226,6 +242,8 @@ impl Engine {
         self.update_references(now, publish).await;
         self.poll_prices(now, publish).await;
         self.backfill(now, publish).await;
+        self.record_finals(now, publish).await;
+        self.update_accuracy(now);
         self.compute_estimates(now);
         self.status.activity = None;
         self.status.last_update = Some(now);
@@ -871,12 +889,7 @@ impl Engine {
             symbols.extend(self.funds[i].symbols(&self.tables).into_keys());
             currencies.extend(self.fund_currencies(&self.funds[i]));
         }
-        let fx_symbols: Vec<Symbol> = currencies
-            .iter()
-            .filter(|c| **c != Currency::USD)
-            .map(|c| fx_symbol(Currency::USD, *c))
-            .collect();
-        let list: Vec<Symbol> = symbols.iter().cloned().chain(fx_symbols).collect();
+        let list = with_fx(symbols, &currencies);
         let days = u32::try_from((now - earliest).num_days() + 2).unwrap_or(7);
         self.set_activity(
             Some(format!(
@@ -886,29 +899,13 @@ impl Engine {
             )),
             publish,
         );
-        let mut bars: HashMap<Symbol, PriceHistory> = HashMap::new();
-        match self.sources.quotes.recent(&list, days, Interval::M5).await {
-            Ok(hs) => bars.extend(
-                hs.into_iter()
-                    .filter(|h| !h.bars.is_empty())
-                    .map(|h| (h.symbol.clone(), h)),
-            ),
+        let bars = match self.fetch_bars(&list, days, Interval::M5).await {
+            Ok(b) => b,
             Err(e) => {
                 self.error(format!("backfill: {e}"));
                 return;
             }
-        }
-        let missing: Vec<Symbol> = list.iter().filter(|s| !bars.contains_key(*s)).cloned().collect();
-        if !missing.is_empty() {
-            match self.sources.quotes.recent(&missing, days, Interval::H1).await {
-                Ok(hs) => bars.extend(
-                    hs.into_iter()
-                        .filter(|h| !h.bars.is_empty())
-                        .map(|h| (h.symbol.clone(), h)),
-                ),
-                Err(e) => tracing::warn!("backfill (hourly): {e}"),
-            }
-        }
+        };
 
         for (i, gaps) in jobs {
             let f = &self.funds[i];
@@ -951,6 +948,245 @@ impl Engine {
             if let Err(e) = self.sources.store.put_intraday(&isin, &points) {
                 tracing::warn!("database: {e}");
             }
+        }
+    }
+
+    /// Bars for `list` over the last `days` at `interval`, with hourly bars
+    /// for symbols that have none at that interval.
+    async fn fetch_bars(
+        &self,
+        list: &[Symbol],
+        days: u32,
+        interval: Interval,
+    ) -> fondkoll_data::Result<HashMap<Symbol, PriceHistory>> {
+        let mut bars: HashMap<Symbol, PriceHistory> = self
+            .sources
+            .quotes
+            .recent(list, days, interval)
+            .await?
+            .into_iter()
+            .filter(|h| !h.bars.is_empty())
+            .map(|h| (h.symbol.clone(), h))
+            .collect();
+        let missing: Vec<Symbol> = list.iter().filter(|s| !bars.contains_key(*s)).cloned().collect();
+        if !missing.is_empty() && interval < Interval::H1 {
+            match self.sources.quotes.recent(&missing, days, Interval::H1).await {
+                Ok(hs) => bars.extend(
+                    hs.into_iter()
+                        .filter(|h| !h.bars.is_empty())
+                        .map(|h| (h.symbol.clone(), h)),
+                ),
+                Err(e) => tracing::warn!("hourly bars: {e}"),
+            }
+        }
+        Ok(bars)
+    }
+
+    // ---------------------------------------------------------------- accuracy
+
+    /// Record the final estimate of each past valuation day that has none:
+    /// the last intraday point just before the valuation instant, or, when
+    /// Fondkoll was not running then, an estimate replayed from 15-minute
+    /// bars with today's holdings.
+    async fn record_finals(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        let since = today - TimeDelta::days(REPLAY_DAYS);
+        let mut jobs: Vec<(usize, Vec<ReplayDay>)> = Vec::new();
+        for i in 0..self.funds.len() {
+            let f = &self.funds[i];
+            if !Self::ready(f) {
+                continue;
+            }
+            // A day is final once its prices have settled.
+            let until = now - AFTER_CLOSE_GRACE;
+            let days = f.valuations_between(&self.sources.calendar, since, until);
+            let Some(&(latest, _)) = days.last() else {
+                continue;
+            };
+            if f.finals_checked.is_some_and(|d| d >= latest) {
+                continue;
+            }
+            let isin = f.spec.isin;
+            let known: HashSet<NaiveDate> = match self.sources.store.finals(&isin, since) {
+                Ok(v) => v.into_iter().map(|f| f.nav_date).collect(),
+                Err(e) => {
+                    tracing::warn!("database: {e}");
+                    continue;
+                }
+            };
+            let mut todo = Vec::new();
+            for w in days.windows(2) {
+                let ((_, prev), (d, at)) = (w[0], w[1]);
+                if known.contains(&d) || f.finals_checked.is_some_and(|c| d <= c) {
+                    continue;
+                }
+                let recorded = self
+                    .sources
+                    .store
+                    .intraday(
+                        &isin,
+                        TimeRange {
+                            start: (at - FINAL_TOLERANCE).max(prev + TimeDelta::seconds(1)),
+                            end: at,
+                        },
+                    )
+                    .unwrap_or_default()
+                    .pop();
+                match recorded {
+                    Some(p) => {
+                        let fin = FinalEstimate {
+                            nav_date: d,
+                            estimated: p.nav_return,
+                            actual: None,
+                            confidence: p.confidence,
+                            coverage: p.coverage,
+                            residual: p.residual,
+                            replayed: p.backfilled,
+                        };
+                        if let Err(e) = self.sources.store.put_final(&isin, &fin) {
+                            tracing::warn!("database: {e}");
+                        }
+                    }
+                    None => todo.push((d, prev, at)),
+                }
+            }
+            self.funds[i].finals_checked = Some(latest);
+            if !todo.is_empty() {
+                jobs.push((i, todo));
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+
+        let mut symbols: HashSet<Symbol> = HashSet::new();
+        let mut currencies: HashSet<Currency> = HashSet::new();
+        for &(i, _) in &jobs {
+            symbols.extend(self.funds[i].symbols(&self.tables).into_keys());
+            currencies.extend(self.fund_currencies(&self.funds[i]));
+        }
+        let list = with_fx(symbols, &currencies);
+        let n_days: usize = jobs.iter().map(|(_, d)| d.len()).sum();
+        self.set_activity(
+            Some(format!(
+                "Replaying {n_days} past valuation days ({} symbols)",
+                list.len()
+            )),
+            publish,
+        );
+        let bars = match self.fetch_bars(&list, REPLAY_DAYS as u32 + 3, Interval::M15).await {
+            Ok(b) => b,
+            Err(e) => {
+                self.error(format!("replaying past estimates: {e}"));
+                return;
+            }
+        };
+        for (i, days) in jobs {
+            let f = &self.funds[i];
+            let currencies = self.fund_currencies(f);
+            let wanted: Vec<Symbol> = f.symbols(&self.tables).into_keys().collect();
+            let mut finals = Vec::new();
+            for (d, prev, at) in days {
+                let before = HistoricalPrices::new(&bars, prev, &currencies);
+                let reference = ReferenceData {
+                    prices: wanted
+                        .iter()
+                        .map(|s| (s.clone(), before.observe(s).map(|o| o.price)))
+                        .collect(),
+                    fx: before.fx.clone(),
+                    fx_tried: currencies.clone(),
+                };
+                // Without reference prices the bars do not reach back far enough.
+                if reference.prices.values().all(Option::is_none) {
+                    continue;
+                }
+                let ctx = ModelContext {
+                    fund: f,
+                    reference: &reference,
+                    r: prev,
+                    base_currency: self.cfg.base_currency,
+                    proxies: &self.tables.proxies,
+                };
+                match ctx.estimate(&HistoricalPrices::new(&bars, at, &currencies), at) {
+                    Ok(Some(view)) => {
+                        let p = model::point(&view, at, true);
+                        finals.push(FinalEstimate {
+                            nav_date: d,
+                            estimated: p.nav_return,
+                            actual: None,
+                            confidence: p.confidence,
+                            coverage: p.coverage,
+                            residual: p.residual,
+                            replayed: true,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::debug!(fund = %f.spec.isin, %d, "replay: {e}"),
+                }
+            }
+            let isin = f.spec.isin;
+            tracing::info!(fund = %isin, n = finals.len(), "replayed past final estimates");
+            for fin in &finals {
+                if let Err(e) = self.sources.store.put_final(&isin, fin) {
+                    tracing::warn!("database: {e}");
+                }
+            }
+        }
+    }
+
+    /// Fill in published returns for final estimates and re-tune each fund
+    /// from its accuracy history.
+    fn update_accuracy(&mut self, now: DateTime<Utc>) {
+        let since = now.date_naive() - TimeDelta::days(ACCURACY_DAYS);
+        let cal = &self.sources.calendar;
+        for f in &mut self.funds {
+            let isin = f.spec.isin;
+            let Ok(mut finals) = self
+                .sources
+                .store
+                .finals(&isin, since)
+                .inspect_err(|e| tracing::warn!("database: {e}"))
+            else {
+                continue;
+            };
+            let pending: Vec<NaiveDate> = finals
+                .iter()
+                .filter(|x| x.actual.is_none())
+                .map(|x| x.nav_date)
+                .collect();
+            if let Some(&first) = pending.first()
+                && f.last_nav.as_ref().is_some_and(|n| n.date >= first)
+            {
+                let navs: BTreeMap<NaiveDate, f64> = self
+                    .sources
+                    .store
+                    .navs(&isin, first - TimeDelta::days(10))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|n| (n.date, n.value))
+                    .collect();
+                let found = accuracy::actuals(pending, &navs, |d| f.previous_valuation_day(cal, d));
+                for (d, actual) in &found {
+                    if let Err(e) = self.sources.store.set_actual(&isin, *d, *actual) {
+                        tracing::warn!("database: {e}");
+                    }
+                    if let Some(x) = finals.iter_mut().find(|x| x.nav_date == *d) {
+                        x.actual = Some(*actual);
+                    }
+                }
+            }
+            let tuning = Tuning::from_finals(&finals);
+            if tuning.residual_beta != f.tuning.residual_beta || tuning.tracking_error != f.tuning.tracking_error {
+                tracing::info!(
+                    fund = %isin,
+                    days = tuning.stats.map_or(0, |s| s.n),
+                    tracking_error = ?tuning.tracking_error,
+                    residual_beta = tuning.residual_beta,
+                    "tuned from accuracy history"
+                );
+            }
+            f.tuning = tuning;
+            f.finals = finals;
         }
     }
 
@@ -1038,6 +1274,10 @@ impl Engine {
                     series,
                     problem: f.problem.clone(),
                     last_nav: f.last_nav.clone(),
+                    accuracy: (!f.finals.is_empty()).then(|| AccuracyView {
+                        tuning: f.tuning.clone(),
+                        days: f.finals.clone(),
+                    }),
                     model: f.model.as_ref().map(|m| ModelInfo {
                         symbols: m.symbols.iter().map(Symbol::to_string).collect(),
                         betas: m.model.betas.clone(),
@@ -1234,6 +1474,15 @@ fn gaps(r: DateTime<Utc>, stored: &[DateTime<Utc>], now: DateTime<Utc>, min_gap:
 }
 
 /// The quote currency of a `USD{CCY}=X` FX symbol.
+/// `symbols` plus the USD→currency FX symbols for `currencies`.
+fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symbol> {
+    let fx = currencies
+        .iter()
+        .filter(|c| **c != Currency::USD)
+        .map(|c| fx_symbol(Currency::USD, *c));
+    symbols.into_iter().chain(fx).collect()
+}
+
 fn fx_currency(s: &Symbol) -> Option<Currency> {
     s.as_str().strip_prefix("USD")?.strip_suffix("=X")?.parse().ok()
 }

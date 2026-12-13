@@ -5,7 +5,9 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use fondkoll_core::{Bucket, Confidence, CountryCode, Currency, Isin, SignalStatus, SourceKind};
-use fondkoll_data::IntradayPoint;
+use fondkoll_data::{FinalEstimate, IntradayPoint};
+
+use crate::accuracy::Tuning;
 
 /// Everything the UI shows, replaced as a whole on every update.
 #[derive(Debug, Clone, Default)]
@@ -49,6 +51,15 @@ pub struct FundView {
     pub last_nav: Option<NavInfo>,
     /// Whole-fund regression on proxies, if one has been fitted.
     pub model: Option<ModelInfo>,
+    /// Final estimates against published NAVs.
+    pub accuracy: Option<AccuracyView>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AccuracyView {
+    pub tuning: Tuning,
+    /// Final estimates, oldest first.
+    pub days: Vec<FinalEstimate>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -119,6 +130,8 @@ pub struct EstimateView {
     pub by_region: Vec<(Region, Bucket)>,
     pub by_currency: Vec<(Option<Currency>, Bucket)>,
     pub missing_fx: Vec<Currency>,
+    /// Typical size of the error at this confidence, from accuracy history.
+    pub expected_error: Option<f64>,
     /// The modelled part: undisclosed weight and untracked holdings.
     pub residual: Option<ResidualView>,
 }
@@ -127,8 +140,12 @@ pub struct EstimateView {
 pub struct ResidualView {
     pub weight: f64,
     pub contribution: f64,
-    /// Modelled return of the residual in the NAV currency.
+    /// Modelled return of the residual in the NAV currency, after tuning.
     pub nav_return: f64,
+    /// The model's return before tuning.
+    pub raw_return: f64,
+    /// Tuning factor from accuracy history (1 = untuned).
+    pub beta: f64,
     /// How it was modelled, e.g. "country proxies".
     pub method: String,
     pub quality: f64,
