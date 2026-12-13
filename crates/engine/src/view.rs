@@ -119,6 +119,9 @@ pub struct EstimateView {
     pub local_return: f64,
     /// `base_return - local_return`.
     pub fx_contribution: f64,
+    /// Fund-wide tuning factor the returns above include (1 = untuned).
+    /// Contributions and the breakdowns are before it.
+    pub scale: f64,
     /// NAV currency against the base currency.
     pub nav_to_base_fx: f64,
     /// Weight priced live (or known cash).

@@ -335,6 +335,9 @@ fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
     if let Some(te) = t.tracking_error {
         notes.push(format!("tracking error ±{:.3}% feeds the confidence score", te * 100.0));
     }
+    if t.scale != 1.0 {
+        notes.push(format!("whole estimate tuned ×{:.2}", t.scale));
+    }
     if t.residual_beta != 1.0 {
         notes.push(format!("modelled part tuned ×{:.2}", t.residual_beta));
     }
@@ -448,13 +451,31 @@ fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
                 ui.label(RichText::new(h).small().color(MUTED));
             }
             ui.end_row();
-            for d in a.days.iter().rev().take(10) {
-                ui.label(d.nav_date.format("%a %d %b").to_string());
+            for (i, d) in a.days.iter().enumerate().rev().take(10) {
+                // Days without a NAV before this one, folded into it.
+                let folded: Vec<String> = a.days[..i]
+                    .iter()
+                    .rev()
+                    .take_while(|x| x.no_nav)
+                    .map(|x| x.nav_date.format("%d %b").to_string())
+                    .collect();
+                let day = ui.label(d.nav_date.format("%a %d %b").to_string());
+                if !folded.is_empty() {
+                    day.on_hover_text(format!(
+                        "The fund published no NAV on {}; this NAV covers it, and the estimate is both days compounded",
+                        folded.join(", ")
+                    ));
+                }
                 ui.label(signed(d.estimated, 2));
                 match d.actual {
                     Some(x) => {
                         ui.label(signed(x, 2));
                         ui.label(pct(d.estimated - x, 3));
+                    }
+                    None if d.no_nav => {
+                        ui.label(RichText::new("no NAV").color(MUTED))
+                            .on_hover_text("The fund published no NAV this day; the estimate counts in the next day's");
+                        ui.label("");
                     }
                     None => {
                         ui.label(RichText::new("pending").color(MUTED));
@@ -462,11 +483,14 @@ fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
                     }
                 }
                 ui.label(format!("{:.0}%", d.confidence * 100.0));
-                ui.label(
-                    RichText::new(if d.replayed { "replayed" } else { "" })
-                        .small()
-                        .color(MUTED),
-                );
+                let mut note: Vec<String> = Vec::new();
+                if !folded.is_empty() {
+                    note.push(format!("incl. {}", folded.join(", ")));
+                }
+                if d.replayed {
+                    note.push("replayed".into());
+                }
+                ui.label(RichText::new(note.join(" · ")).small().color(MUTED));
                 ui.end_row();
             }
         });

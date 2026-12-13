@@ -146,19 +146,37 @@ fn print_accuracy(a: &AccuracyView) {
     }
     if let Some(te) = t.tracking_error {
         println!(
-            "  tuning: tracking error {:.3}%, modelled part ×{:.2}",
+            "  tuning: tracking error {:.3}%, whole estimate ×{:.2}, modelled part ×{:.2}",
             te * 100.0,
+            t.scale,
             t.residual_beta
         );
     }
-    for d in a.days.iter().rev().take(5) {
+    for (i, d) in a.days.iter().enumerate().rev().take(5) {
+        let note = if d.no_nav {
+            "  (no NAV published; in the next day)".to_owned()
+        } else {
+            let folded: Vec<String> = a.days[..i]
+                .iter()
+                .rev()
+                .take_while(|x| x.no_nav)
+                .map(|x| x.nav_date.to_string())
+                .collect();
+            let mut s = String::new();
+            if !folded.is_empty() {
+                s.push_str(&format!("  (includes {})", folded.join(", ")));
+            }
+            if d.replayed {
+                s.push_str("  (replayed)");
+            }
+            s
+        };
         println!(
-            "    {} estimate {:>7} actual {:>7} error {:>7}{}",
+            "    {} estimate {:>7} actual {:>7} error {:>7}{note}",
             d.nav_date,
             pct(d.estimated),
             d.actual.map_or("-".into(), pct),
             d.actual.map_or("-".into(), |a| pct(d.estimated - a)),
-            if d.replayed { "  (replayed)" } else { "" }
         );
     }
 }

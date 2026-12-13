@@ -280,6 +280,11 @@ impl ModelContext<'_> {
             residual: residual.as_ref().map(|(r, ..)| *r),
         };
         let est = Estimate::compute(&input).map_err(|e| e.to_string())?;
+        // Fund-wide tuning from past errors.
+        let scale = f.tuning.scale;
+        let nav_return = scale * est.nav_return;
+        let local_return = scale * est.local_return;
+        let base_return = (1.0 + nav_return) * (1.0 + est.nav_to_base_fx) - 1.0;
         let confidence = Confidence::score(&ConfidenceInputs {
             coverage: est.coverage,
             residual_weight: est.residual_weight,
@@ -322,10 +327,11 @@ impl ModelContext<'_> {
 
         Ok(Some(EstimateView {
             at,
-            nav_return: est.nav_return,
-            base_return: est.base_return,
-            local_return: est.local_return,
-            fx_contribution: est.fx_contribution,
+            nav_return,
+            base_return,
+            local_return,
+            fx_contribution: base_return - local_return,
+            scale,
             nav_to_base_fx: est.nav_to_base_fx,
             coverage: est.coverage,
             confidence,
@@ -366,6 +372,7 @@ pub fn point(view: &EstimateView, ts: DateTime<Utc>, backfilled: bool) -> Intrad
                 raw_return: r.raw_return,
                 beta: r.beta,
             }),
+        scale: view.scale,
     }
 }
 

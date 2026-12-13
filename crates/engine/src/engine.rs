@@ -1042,6 +1042,8 @@ impl Engine {
                             coverage: p.coverage,
                             residual: p.residual,
                             replayed: p.backfilled,
+                            scale: p.scale,
+                            no_nav: false,
                         };
                         if let Err(e) = self.sources.store.put_final(&isin, &fin) {
                             tracing::warn!("database: {e}");
@@ -1118,6 +1120,8 @@ impl Engine {
                             coverage: p.coverage,
                             residual: p.residual,
                             replayed: true,
+                            scale: p.scale,
+                            no_nav: false,
                         });
                     }
                     Ok(None) => {}
@@ -1149,38 +1153,44 @@ impl Engine {
             else {
                 continue;
             };
-            let pending: Vec<NaiveDate> = finals
+            let first = finals
                 .iter()
-                .filter(|x| x.actual.is_none())
-                .map(|x| x.nav_date)
-                .collect();
-            if let Some(&first) = pending.first()
+                .find(|x| x.actual.is_none() && !x.no_nav)
+                .map(|x| x.nav_date);
+            if let Some(first) = first
                 && f.last_nav.as_ref().is_some_and(|n| n.date >= first)
             {
                 let navs: BTreeMap<NaiveDate, f64> = self
                     .sources
                     .store
-                    .navs(&isin, first - TimeDelta::days(10))
+                    .navs(&isin, first - TimeDelta::days(20))
                     .unwrap_or_default()
                     .into_iter()
                     .map(|n| (n.date, n.value))
                     .collect();
-                let found = accuracy::actuals(pending, &navs, |d| f.previous_valuation_day(cal, d));
-                for (d, actual) in &found {
-                    if let Err(e) = self.sources.store.set_actual(&isin, *d, *actual) {
+                let settled = accuracy::settle(&finals, &navs, |d| f.previous_valuation_day(cal, d));
+                for s in settled {
+                    if s.no_nav {
+                        tracing::info!(fund = %isin, day = %s.nav_date, "no NAV published; folded into the next day");
+                    }
+                    if let Err(e) = self.sources.store.put_final(&isin, &s) {
                         tracing::warn!("database: {e}");
                     }
-                    if let Some(x) = finals.iter_mut().find(|x| x.nav_date == *d) {
-                        x.actual = Some(*actual);
+                    if let Some(x) = finals.iter_mut().find(|x| x.nav_date == s.nav_date) {
+                        *x = s;
                     }
                 }
             }
             let tuning = Tuning::from_finals(&finals);
-            if tuning.residual_beta != f.tuning.residual_beta || tuning.tracking_error != f.tuning.tracking_error {
+            if tuning.scale != f.tuning.scale
+                || tuning.residual_beta != f.tuning.residual_beta
+                || tuning.tracking_error != f.tuning.tracking_error
+            {
                 tracing::info!(
                     fund = %isin,
                     days = tuning.stats.map_or(0, |s| s.n),
                     tracking_error = ?tuning.tracking_error,
+                    scale = tuning.scale,
                     residual_beta = tuning.residual_beta,
                     "tuned from accuracy history"
                 );

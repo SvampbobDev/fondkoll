@@ -7,6 +7,10 @@
 //!   feeds the confidence score and gives today's estimate an expected
 //!   error band, widened or narrowed by how today's confidence compares with
 //!   the history's;
+//! * the **scale** multiplies the whole estimate. It corrects estimates that
+//!   are systematically too large or small on big days (holdings that have
+//!   changed since the filing, or prices taken at another time than the
+//!   fund's). Fitted like the residual beta below, with a prior around 1;
 //! * the **residual beta** rescales the modelled part of the fund (the
 //!   undisclosed weight and holdings without a price). It is the Bayesian
 //!   least-squares fit of what the modelled part should have returned, with
@@ -15,6 +19,10 @@
 //!
 //! Days whose error is larger than [`OUTLIER`] are left out: those are almost
 //! always distributions (ex-dividend days) or data errors, not estimate error.
+//!
+//! A fund may publish no NAV on a valuation day (a Swedish fund of US stocks
+//! on a US holiday). The next NAV then covers both days, so it is compared
+//! with both days' estimates compounded; see [`settle`].
 
 use std::collections::BTreeMap;
 
@@ -36,10 +44,19 @@ const BETA_PRIOR_SD: f64 = 0.5;
 /// Modelled weight below which a day says little about the residual model.
 const MIN_RESIDUAL_WEIGHT: f64 = 0.02;
 const BETA_RANGE: (f64, f64) = (0.0, 2.0);
+/// Days needed before the scale moves away from 1.
+const MIN_SCALE_DAYS: usize = 15;
+/// Prior standard deviation of the scale around 1.
+const SCALE_PRIOR_SD: f64 = 0.25;
+const SCALE_RANGE: (f64, f64) = (0.5, 1.5);
+/// Consecutive valuation days without a NAV folded into the next one.
+const MAX_SKIPPED: usize = 5;
 
 /// What has been learned from a fund's accuracy history.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tuning {
+    /// Factor applied to the whole estimate.
+    pub scale: f64,
     /// Factor applied to the residual model's return.
     pub residual_beta: f64,
     /// Exponentially weighted RMSE of the daily errors.
@@ -54,6 +71,7 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Tuning {
+            scale: 1.0,
             residual_beta: 1.0,
             tracking_error: None,
             mean_confidence: None,
@@ -82,8 +100,10 @@ impl Tuning {
         let tracking_error = (n >= MIN_TE_DAYS).then(|| ewma_rmse(&points, TE_HALF_LIFE)).flatten();
         let mean_confidence =
             (n >= MIN_TE_DAYS).then(|| usable.iter().map(|(f, _)| f.confidence).sum::<f64>() / n as f64);
+        let scale = fit_scale(&usable);
         Tuning {
-            residual_beta: residual_beta(&usable),
+            scale,
+            residual_beta: residual_beta(&usable, scale),
             tracking_error,
             mean_confidence,
             stats: AccuracyStats::compute(&points),
@@ -101,14 +121,49 @@ impl Tuning {
     }
 }
 
-/// Factor on the modelled part: what it should have contributed (actual
-/// minus the priced part) regressed on what the raw model said, with prior
-/// beta ~ N(1, BETA_PRIOR_SD²) and the mean squared estimate error as noise.
-fn residual_beta(days: &[(&FinalEstimate, f64)]) -> f64 {
+/// Bayesian slope of `y` on `x` with prior N(1, sd²), the mean squared
+/// residual `noise` as noise variance, clamped to `range`.
+fn shrunk_slope(sxx: f64, sxy: f64, noise: f64, sd: f64, range: (f64, f64)) -> f64 {
+    let prior = noise / (sd * sd);
+    if sxx + prior <= 0.0 {
+        return 1.0;
+    }
+    ((sxy + prior) / (sxx + prior)).clamp(range.0, range.1)
+}
+
+/// Factor on the whole estimate: actual returns regressed on the unscaled
+/// estimates through the origin, with prior scale ~ N(1, SCALE_PRIOR_SD²)
+/// and the regression's residuals as noise.
+fn fit_scale(days: &[(&FinalEstimate, f64)]) -> f64 {
+    let xy: Vec<(f64, f64)> = days
+        .iter()
+        .map(|(f, a)| (f.unscaled(), *a))
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    let n = xy.len();
+    if n < MIN_SCALE_DAYS {
+        return 1.0;
+    }
+    let sxx: f64 = xy.iter().map(|(x, _)| x * x).sum();
+    let sxy: f64 = xy.iter().map(|(x, y)| x * y).sum();
+    if sxx <= 0.0 {
+        return 1.0;
+    }
+    let ols = sxy / sxx;
+    // n − 1 degrees of freedom: one slope was fitted.
+    let noise = xy.iter().map(|(x, y)| (y - ols * x).powi(2)).sum::<f64>() / (n - 1) as f64;
+    shrunk_slope(sxx, sxy, noise, SCALE_PRIOR_SD, SCALE_RANGE)
+}
+
+/// Factor on the modelled part: what it should have contributed (actual,
+/// with the fund-wide `scale` taken out, minus the priced part) regressed on
+/// what the raw model said, with prior beta ~ N(1, BETA_PRIOR_SD²) and the
+/// mean squared estimate error as noise.
+fn residual_beta(days: &[(&FinalEstimate, f64)], scale: f64) -> f64 {
     let xy: Vec<(f64, f64)> = days
         .iter()
         .filter(|(f, _)| f.residual.weight >= MIN_RESIDUAL_WEIGHT)
-        .map(|(f, a)| (f.residual.weight * f.residual.raw_return, a - f.priced()))
+        .map(|(f, a)| (f.residual.weight * f.residual.raw_return, a / scale - f.priced()))
         .filter(|(x, y)| x.is_finite() && y.is_finite())
         .collect();
     let n = xy.len();
@@ -120,26 +175,97 @@ fn residual_beta(days: &[(&FinalEstimate, f64)]) -> f64 {
     if sxx <= 0.0 {
         return 1.0;
     }
-    let noise = days.iter().map(|(f, a)| (f.estimated - a).powi(2)).sum::<f64>() / days.len() as f64;
-    let prior = noise / (BETA_PRIOR_SD * BETA_PRIOR_SD);
-    ((sxy + prior) / (sxx + prior)).clamp(BETA_RANGE.0, BETA_RANGE.1)
+    let noise = days
+        .iter()
+        .map(|(f, a)| (f.unscaled() - a / scale).powi(2))
+        .sum::<f64>()
+        / days.len() as f64;
+    shrunk_slope(sxx, sxy, noise, BETA_PRIOR_SD, BETA_RANGE)
 }
 
-/// Published returns for final estimates still without one: the NAV on the
-/// day against the NAV on the previous valuation day (`previous`).
-pub fn actuals(
-    pending: impl IntoIterator<Item = NaiveDate>,
+/// Rows to store once NAVs are known: each pending final estimate whose
+/// day has a NAV gets the return against the previous NAV. Valuation days
+/// before it without a NAV (`previous` gives the valuation day before a day)
+/// are folded into it: its estimate becomes all their estimates compounded,
+/// and they are marked `no_nav`. `finals` is oldest first.
+pub fn settle(
+    finals: &[FinalEstimate],
     navs: &BTreeMap<NaiveDate, f64>,
     previous: impl Fn(NaiveDate) -> Option<NaiveDate>,
-) -> Vec<(NaiveDate, f64)> {
-    pending
-        .into_iter()
-        .filter_map(|d| {
-            let now = navs.get(&d)?;
-            let before = navs.get(&previous(d)?)?;
-            (*before > 0.0).then(|| (d, now / before - 1.0))
-        })
-        .collect()
+) -> Vec<FinalEstimate> {
+    let by_day: BTreeMap<NaiveDate, &FinalEstimate> = finals.iter().map(|f| (f.nav_date, f)).collect();
+    let mut out = Vec::new();
+    for f in finals.iter().filter(|f| f.actual.is_none() && !f.no_nav) {
+        let Some(now) = navs.get(&f.nav_date) else {
+            continue;
+        };
+        // Walk back to the last day with a NAV, collecting days without one.
+        let mut skipped: Vec<&FinalEstimate> = Vec::new();
+        let mut p = previous(f.nav_date);
+        let before = loop {
+            let Some(d) = p else { break None };
+            if let Some(v) = navs.get(&d) {
+                break Some(*v);
+            }
+            match by_day.get(&d) {
+                Some(s) if skipped.len() < MAX_SKIPPED => skipped.push(s),
+                _ => break None,
+            }
+            p = previous(d);
+        };
+        let Some(before) = before.filter(|b| *b > 0.0) else {
+            continue;
+        };
+        let actual = now / before - 1.0;
+        if skipped.is_empty() {
+            out.push(FinalEstimate {
+                actual: Some(actual),
+                ..*f
+            });
+            continue;
+        }
+        skipped.reverse();
+        let days: Vec<&FinalEstimate> = skipped.iter().copied().chain([f]).collect();
+        out.extend(skipped.iter().map(|s| FinalEstimate {
+            no_nav: true,
+            actual: None,
+            ..**s
+        }));
+        out.push(fold(&days, actual));
+    }
+    out
+}
+
+/// Several days' final estimates as one, for the NAV that covers them all
+/// (the last day's row).
+fn fold(days: &[&FinalEstimate], actual: f64) -> FinalEstimate {
+    let last = days[days.len() - 1];
+    let compound = |r: &dyn Fn(&FinalEstimate) -> f64| days.iter().fold(1.0, |acc, f| acc * (1.0 + r(f))) - 1.0;
+    let estimated = compound(&|f| f.estimated);
+    let unscaled = compound(&|f| f.unscaled());
+    let scale = if unscaled.abs() > 1e-12 {
+        estimated / unscaled
+    } else {
+        last.scale
+    };
+    let mut residual = last.residual;
+    let wb = residual.weight * residual.beta;
+    residual.raw_return = if wb > 0.0 {
+        days.iter().map(|f| f.residual.contribution()).sum::<f64>() / wb
+    } else {
+        0.0
+    };
+    FinalEstimate {
+        nav_date: last.nav_date,
+        estimated,
+        actual: Some(actual),
+        confidence: days.iter().map(|f| f.confidence).fold(f64::INFINITY, f64::min),
+        coverage: days.iter().map(|f| f.coverage).fold(f64::INFINITY, f64::min),
+        residual,
+        replayed: days.iter().any(|f| f.replayed),
+        scale,
+        no_nav: false,
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +292,8 @@ mod tests {
             coverage: 0.7,
             residual,
             replayed: false,
+            scale: 1.0,
+            no_nav: false,
         }
     }
 
@@ -180,9 +308,20 @@ mod tests {
             })
             .collect();
         let t = Tuning::from_finals(&finals);
-        // All error comes from the modelled part: noise = Σ(0.15·raw)²/n and
-        // sxx = Σ(0.3·raw)², so the prior weighs sxx/n: (0.5·n + 1)/(n + 1).
-        assert_relative_eq!(t.residual_beta, 21.0 / 41.0, epsilon = 1e-9);
+        // The scale and the residual beta share the correction; together they
+        // must remove most of the error.
+        assert!(t.residual_beta < 0.95, "beta {}", t.residual_beta);
+        let rmse = |pred: &dyn Fn(&FinalEstimate) -> f64| {
+            (finals
+                .iter()
+                .map(|f| (pred(f) - f.actual.unwrap()).powi(2))
+                .sum::<f64>()
+                / finals.len() as f64)
+                .sqrt()
+        };
+        let before = rmse(&|f| f.estimated);
+        let after = rmse(&|f| t.scale * (f.priced() + f.residual.weight * t.residual_beta * f.residual.raw_return));
+        assert!(after < 0.5 * before, "rmse {before} -> {after}");
         assert_eq!(t.stats.unwrap().n, 40);
         assert!(t.tracking_error.unwrap() > 0.0);
 
@@ -235,19 +374,78 @@ mod tests {
         assert!(Tuning::default().expected_error(0.8).is_none());
     }
 
-    #[test]
-    fn actuals_use_previous_valuation_day() {
-        let navs: BTreeMap<NaiveDate, f64> = [(d(0), 100.0), (d(3), 102.0), (d(4), 101.0)].into();
-        // Valuation days 0, 3, 4 (1 and 2 are a weekend).
-        let prev = |x: NaiveDate| match (x - d(0)).num_days() {
+    /// Valuation days 0, 3, 4, 5, 6 (1 and 2 are a weekend).
+    fn prev(x: NaiveDate) -> Option<NaiveDate> {
+        match (x - d(0)).num_days() {
             3 => Some(d(0)),
-            4 => Some(d(3)),
-            5 => Some(d(4)),
+            n @ 4..=6 => Some(d(n as u32 - 1)),
             _ => None,
-        };
-        let got = actuals([d(3), d(4), d(5)], &navs, prev);
+        }
+    }
+
+    #[test]
+    fn settle_uses_previous_valuation_day() {
+        let navs: BTreeMap<NaiveDate, f64> = [(d(0), 100.0), (d(3), 102.0), (d(4), 101.0)].into();
+        let finals = [
+            fin(3, 0.02, 0.0, None),
+            fin(4, -0.01, 0.0, None),
+            fin(5, 0.0, 0.0, None),
+        ];
+        let got = settle(&finals, &navs, prev);
         assert_eq!(got.len(), 2, "no NAV yet for day 5");
-        assert_relative_eq!(got[0].1, 0.02, epsilon = 1e-12);
-        assert_relative_eq!(got[1].1, 101.0 / 102.0 - 1.0);
+        assert_relative_eq!(got[0].actual.unwrap(), 0.02, epsilon = 1e-12);
+        assert_relative_eq!(got[1].actual.unwrap(), 101.0 / 102.0 - 1.0);
+        assert_eq!(got[1].estimated, finals[1].estimated);
+    }
+
+    #[test]
+    fn days_without_nav_fold_into_the_next() {
+        // No NAV on day 4 (a US holiday); day 5's NAV covers days 4 and 5.
+        let navs: BTreeMap<NaiveDate, f64> = [(d(3), 100.0), (d(5), 103.0)].into();
+        let mut finals = vec![fin(4, 0.01, 0.0, None), fin(5, 0.02, 0.0, None)];
+        finals[0].confidence = 0.5;
+        finals[1].replayed = true;
+        let got = settle(&finals, &navs, prev);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].no_nav && got[0].nav_date == d(4) && got[0].actual.is_none());
+        let m = &got[1];
+        assert_eq!(m.nav_date, d(5));
+        assert_relative_eq!(m.actual.unwrap(), 0.03, epsilon = 1e-12);
+        assert_relative_eq!(m.estimated, 1.01 * (1.0 + finals[1].estimated) - 1.0, epsilon = 1e-12);
+        assert_eq!(m.confidence, 0.5);
+        assert!(m.replayed && !m.no_nav);
+        // Already settled: nothing more to do.
+        let done: Vec<FinalEstimate> = got.clone();
+        assert!(settle(&done, &navs, prev).is_empty());
+        // Day 4 alone, before day 5's NAV is out, stays pending.
+        assert!(settle(&finals[..1], &navs, prev).is_empty());
+    }
+
+    #[test]
+    fn scale_corrects_estimates_that_overshoot() {
+        // The fund moves 85% as much as the estimates, plus noise.
+        let finals: Vec<FinalEstimate> = (0..30)
+            .map(|i| {
+                let e = 0.02 * ((i as f64) * 1.3).sin();
+                let noise = if i % 3 == 0 { 0.002 } else { -0.001 };
+                let mut f = fin(i, e, 0.0, Some(0.85 * e + noise));
+                f.residual.weight = 0.0;
+                f
+            })
+            .collect();
+        let t = Tuning::from_finals(&finals);
+        assert!((t.scale - 0.85).abs() < 0.03, "scale {}", t.scale);
+        // A scaled estimate is unscaled before fitting, so tuning is stable.
+        let rescaled: Vec<FinalEstimate> = finals
+            .iter()
+            .map(|f| FinalEstimate {
+                estimated: f.estimated * t.scale,
+                scale: t.scale,
+                ..*f
+            })
+            .collect();
+        assert_relative_eq!(Tuning::from_finals(&rescaled).scale, t.scale, epsilon = 1e-12);
+        // Too few days: no scaling.
+        assert_eq!(Tuning::from_finals(&finals[..10]).scale, 1.0);
     }
 }
