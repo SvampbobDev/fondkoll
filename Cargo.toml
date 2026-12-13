@@ -26,6 +26,8 @@ approx = "0.7.0"
 async-trait = "0.1.92"
 serde_json = "1.0.157"
 toml = "1.2.3"
+# Edits fondkoll.toml from the settings window, keeping comments and layout.
+toml_edit = "0.25.21"
 tracing = "0.1.44"
 quick-xml = "0.42.0"
 # Read-only zip support; FI files are deflate-compressed.

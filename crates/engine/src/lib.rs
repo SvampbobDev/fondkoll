@@ -43,6 +43,7 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub struct EngineHandle {
     snapshot: watch::Receiver<Arc<Snapshot>>,
     commands: mpsc::UnboundedSender<Command>,
+    config: watch::Sender<(Arc<Config>, Option<String>)>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -53,6 +54,17 @@ impl EngineHandle {
 
     pub fn refresh(&self) {
         let _ = self.commands.send(Command::Refresh);
+    }
+
+    /// The config the engine runs with.
+    pub fn config(&self) -> Arc<Config> {
+        self.config.borrow().0.clone()
+    }
+
+    /// Restart the engine with a new config, abandoning the current update.
+    /// `config_note` replaces the note shown in the status.
+    pub fn reload(&self, cfg: Config, config_note: Option<String>) {
+        self.config.send_replace((Arc::new(cfg), config_note));
     }
 
     /// Stop the engine and wait for its thread.
@@ -75,6 +87,7 @@ impl Drop for EngineHandle {
 pub fn start(cfg: Config, config_note: Option<String>, notify: Notify) -> EngineHandle {
     let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot::default()));
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (cfg_tx, cfg_rx) = watch::channel((Arc::new(cfg), config_note.clone()));
     let thread = std::thread::Builder::new()
         .name("fondkoll-engine".into())
         .spawn(move || {
@@ -89,12 +102,13 @@ pub fn start(cfg: Config, config_note: Option<String>, notify: Notify) -> Engine
                     return;
                 }
             };
-            rt.block_on(run(cfg, config_note, snap_tx, cmd_rx, notify));
+            rt.block_on(run(cfg_rx, snap_tx, cmd_rx, notify));
         })
         .expect("spawn engine thread");
     EngineHandle {
         snapshot: snap_rx,
         commands: cmd_tx,
+        config: cfg_tx,
         thread: Some(thread),
     }
 }
@@ -108,37 +122,54 @@ fn publish_error(tx: &watch::Sender<Arc<Snapshot>>, notify: &Notify, msg: String
     notify();
 }
 
+/// Run engines until shut down: one per config, replaced whenever `configs`
+/// changes (the update in progress is abandoned).
 async fn run(
-    cfg: Config,
-    config_note: Option<String>,
+    mut configs: watch::Receiver<(Arc<Config>, Option<String>)>,
     tx: watch::Sender<Arc<Snapshot>>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     notify: Notify,
 ) {
-    let sources = match Sources::from_config(&cfg) {
-        Ok(s) => s,
-        Err(e) => return publish_error(&tx, &notify, format!("cannot open data sources: {e}"), config_note),
-    };
-    let mut engine = Engine::new(cfg, sources);
-    engine.status_mut().config_note = config_note;
     let publish = |s: Arc<Snapshot>| {
         let _ = tx.send(s);
         notify();
     };
-    publish(Arc::new(engine.snapshot(Utc::now())));
-    loop {
-        let now = Utc::now();
-        let outcome = engine.step(now, &publish).await;
-        let next = engine.next_run(Utc::now(), outcome);
-        engine.status_mut().next_update = Some(next);
+    'engines: loop {
+        let (cfg, config_note) = configs.borrow_and_update().clone();
+        let mut engine = match Sources::from_config(&cfg) {
+            Ok(sources) => Engine::new((*cfg).clone(), sources),
+            Err(e) => {
+                publish_error(&tx, &notify, format!("cannot open data sources: {e}"), config_note);
+                // Wait for a config that works.
+                tokio::select! {
+                    r = configs.changed() => if r.is_err() { return } else { continue 'engines },
+                    cmd = commands.recv() => match cmd {
+                        Some(Command::Refresh) => continue 'engines,
+                        Some(Command::Shutdown) | None => return,
+                    },
+                }
+            }
+        };
+        engine.status_mut().config_note = config_note;
         publish(Arc::new(engine.snapshot(Utc::now())));
-        let wait = (next - Utc::now()).to_std().unwrap_or_default();
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            cmd = commands.recv() => match cmd {
-                Some(Command::Refresh) => {}
-                Some(Command::Shutdown) | None => return,
-            },
+        loop {
+            let now = Utc::now();
+            let outcome = tokio::select! {
+                o = engine.step(now, &publish) => o,
+                r = configs.changed() => if r.is_err() { return } else { continue 'engines },
+            };
+            let next = engine.next_run(Utc::now(), outcome);
+            engine.status_mut().next_update = Some(next);
+            publish(Arc::new(engine.snapshot(Utc::now())));
+            let wait = (next - Utc::now()).to_std().unwrap_or_default();
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                r = configs.changed() => if r.is_err() { return } else { continue 'engines },
+                cmd = commands.recv() => match cmd {
+                    Some(Command::Refresh) => {}
+                    Some(Command::Shutdown) | None => return,
+                },
+            }
         }
     }
 }

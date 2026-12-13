@@ -12,6 +12,8 @@ use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot};
 
+use crate::settings::Settings;
+
 const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
 const RED: Color32 = Color32::from_rgb(235, 90, 90);
 const MUTED: Color32 = Color32::from_gray(150);
@@ -32,7 +34,11 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             let ctx = cc.egui_ctx.clone();
             let engine = fondkoll_engine::start(cfg, Some(note), Arc::new(move || ctx.request_repaint()));
-            Ok(Box::new(FondkollApp { engine, selected: None }))
+            Ok(Box::new(FondkollApp {
+                engine,
+                selected: None,
+                settings: Settings::default(),
+            }))
         }),
     )
     .map_err(|e| e.to_string())
@@ -41,6 +47,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
 struct FondkollApp {
     engine: EngineHandle,
     selected: Option<Isin>,
+    settings: Settings,
 }
 
 impl eframe::App for FondkollApp {
@@ -68,6 +75,9 @@ impl eframe::App for FondkollApp {
                 if snap.funds.is_empty() {
                     ui.add_space(20.0);
                     ui.label("No funds configured.");
+                    if ui.button("Add a fund…").clicked() {
+                        self.settings.open(&self.engine);
+                    }
                     if let Some(n) = &snap.status.config_note {
                         ui.label(RichText::new(n).color(MUTED));
                     }
@@ -85,11 +95,13 @@ impl eframe::App for FondkollApp {
                 }
             });
         });
+        let ctx = ui.ctx().clone();
+        self.settings.show(&ctx, &self.engine);
     }
 }
 
 impl FondkollApp {
-    fn status_bar(&self, ui: &mut Ui, snap: &Snapshot) {
+    fn status_bar(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let s = &snap.status;
         ui.horizontal(|ui| {
             ui.heading("Fondkoll");
@@ -112,6 +124,13 @@ impl FondkollApp {
                 ui.label(format!("Open: {}", s.open_markets.join(", ")));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("Settings")
+                    .on_hover_text("Funds, sources, API keys")
+                    .clicked()
+                {
+                    self.settings.open(&self.engine);
+                }
                 if ui.button("Refresh").on_hover_text("Update now").clicked() {
                     self.engine.refresh();
                 }

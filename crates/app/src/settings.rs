@@ -1,0 +1,817 @@
+//! The settings window: funds, general options, default sources and API
+//! credentials. Changes are written back into `fondkoll.toml` (keeping its
+//! comments) and the engine restarts with them.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use eframe::egui::{self, Color32, RichText, Ui};
+use fondkoll_core::Currency;
+use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
+use fondkoll_engine::EngineHandle;
+
+use crate::lookup::Lookup;
+
+const MUTED: Color32 = Color32::from_gray(150);
+const RED: Color32 = Color32::from_rgb(235, 90, 90);
+const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
+
+const CURRENCIES: [&str; 10] = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "CHF", "JPY", "CAD", "AUD"];
+
+/// Holdings and NAV sources, for the help text.
+const HOLDINGS_SOURCES: &[(&str, &str)] = &[
+    ("fi_se", "Swedish funds: Finansinspektionen's quarterly filings"),
+    ("sec_nport", "US funds: SEC N-PORT filings (needs the SEC contact)"),
+    ("ishares", "US iShares ETFs (key: the product page URL)"),
+    ("manual", "your own <ISIN>.toml file in the holdings folder"),
+    ("avanza", "top holdings and country mix from Avanza"),
+    ("proxy", "no holdings: regression of NAV returns on proxies"),
+];
+const NAV_SOURCES: &[(&str, &str)] = &[
+    ("avanza", "funds sold in Sweden"),
+    ("yahoo", "Yahoo Finance; \"yahoo:SYMBOL\" pins a symbol"),
+    ("manual", "your own <ISIN>.csv file in the NAV folder"),
+    ("eodhd", "EODHD (paid; needs the EODHD key)"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Funds,
+    General,
+    Sources,
+    Keys,
+}
+
+/// A fund being added or edited.
+#[derive(Debug, Clone)]
+struct FundEditor {
+    entry: FundEntry,
+    /// Index in the list when editing an existing fund.
+    index: Option<usize>,
+    default_holdings: bool,
+    holdings: String,
+    default_nav: bool,
+    nav: String,
+    proxies: String,
+    source_keys: String,
+    note: Option<String>,
+    error: Option<String>,
+}
+
+impl FundEditor {
+    fn new(entry: FundEntry, index: Option<usize>, note: Option<String>) -> Self {
+        FundEditor {
+            default_holdings: entry.holdings.is_none(),
+            holdings: entry.holdings.as_deref().map(join).unwrap_or_default(),
+            default_nav: entry.nav.is_none(),
+            nav: entry.nav.as_deref().map(join).unwrap_or_default(),
+            proxies: join(&entry.proxies),
+            source_keys: entry
+                .source_keys
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            entry,
+            index,
+            note,
+            error: None,
+        }
+    }
+
+    /// The entry with the text fields applied, or what is wrong.
+    fn finish(&self) -> Result<FundEntry, String> {
+        let mut e = self.entry.clone();
+        e.holdings = (!self.default_holdings).then(|| split(&self.holdings));
+        e.nav = (!self.default_nav).then(|| split(&self.nav));
+        e.proxies = split(&self.proxies);
+        let mut keys = BTreeMap::new();
+        for pair in split(&self.source_keys) {
+            let Some((k, v)) = pair.split_once('=') else {
+                return Err(format!("source keys: \"{pair}\" should be source=key"));
+            };
+            keys.insert(k.trim().to_owned(), v.trim().to_owned());
+        }
+        e.source_keys = keys;
+        e.check()?;
+        Ok(e)
+    }
+}
+
+/// Everything the window edits, loaded from the file when it opens.
+#[derive(Debug)]
+struct Draft {
+    doc: ConfigDocument,
+    base_currency: String,
+    refresh_seconds: u64,
+    data_dir: String,
+    holdings_dir: String,
+    navs_dir: String,
+    holdings_order: String,
+    nav_order: String,
+    credentials: Vec<(CredentialKey, CredentialEntry)>,
+    /// Funds with the ISIN they had in the file (`None` for new ones).
+    funds: Vec<(FundEntry, Option<String>)>,
+    removed: Vec<String>,
+    defaults: Config,
+}
+
+impl Draft {
+    fn load(path: PathBuf) -> Result<Self, String> {
+        Self::from_doc(ConfigDocument::open(&path).map_err(|e| e.to_string())?)
+    }
+
+    fn from_doc(doc: ConfigDocument) -> Result<Self, String> {
+        let cfg = doc.config().map_err(|e| e.to_string())?;
+        let dir = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        Ok(Draft {
+            base_currency: cfg.base_currency.to_string(),
+            refresh_seconds: cfg.refresh_seconds,
+            data_dir: dir(&cfg.data_dir),
+            holdings_dir: dir(&cfg.holdings_dir),
+            navs_dir: dir(&cfg.navs_dir),
+            holdings_order: join(&cfg.defaults.holdings),
+            nav_order: join(&cfg.defaults.nav),
+            credentials: CredentialKey::ALL.iter().map(|k| (*k, doc.credential(*k))).collect(),
+            funds: cfg
+                .funds
+                .iter()
+                .map(|f| (FundEntry::from_config(f), Some(f.isin.to_string())))
+                .collect(),
+            removed: Vec::new(),
+            defaults: cfg,
+            doc,
+        })
+    }
+
+    /// Apply what changed to a copy of the document and save it. Settings
+    /// left as they were are not written, so the file stays as small as the
+    /// user made it.
+    fn save(&self) -> Result<Config, String> {
+        let was = Draft::from_doc(self.doc.clone())?;
+        let mut doc = self.doc.clone();
+        if self.base_currency != was.base_currency {
+            let base: Currency = self
+                .base_currency
+                .trim()
+                .parse()
+                .map_err(|e| format!("base currency: {e}"))?;
+            doc.set_base_currency(base);
+        }
+        if self.refresh_seconds != was.refresh_seconds {
+            doc.set_refresh_seconds(self.refresh_seconds);
+        }
+        for (key, now, before) in [
+            ("data_dir", &self.data_dir, &was.data_dir),
+            ("holdings_dir", &self.holdings_dir, &was.holdings_dir),
+            ("navs_dir", &self.navs_dir, &was.navs_dir),
+        ] {
+            if now != before {
+                doc.set_dir(key, now);
+            }
+        }
+        if split(&self.holdings_order) != split(&was.holdings_order) || split(&self.nav_order) != split(&was.nav_order)
+        {
+            doc.set_default_sources(&split(&self.holdings_order), &split(&self.nav_order));
+        }
+        for ((k, c), (_, before)) in self.credentials.iter().zip(&was.credentials) {
+            if c != before {
+                doc.set_credential(*k, c);
+            }
+        }
+        for isin in &self.removed {
+            doc.remove_fund(isin);
+        }
+        for (f, original) in &self.funds {
+            let unchanged = was.funds.iter().any(|(w, o)| o.is_some() && o == original && w == f);
+            if !unchanged {
+                doc.upsert_fund(f, original.as_deref())
+                    .map_err(|e| format!("{}: {e}", f.name))?;
+            }
+        }
+        doc.save().map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Settings {
+    pub open: bool,
+    tab: Option<Tab>,
+    draft: Option<Draft>,
+    load_error: Option<String>,
+    editor: Option<FundEditor>,
+    search: String,
+    lookup: Lookup,
+    show_secrets: bool,
+    message: Option<(bool, String)>,
+}
+
+impl Settings {
+    /// Open the window, reading the config the engine runs with.
+    pub fn open(&mut self, engine: &EngineHandle) {
+        let path = engine
+            .config()
+            .path
+            .clone()
+            .unwrap_or_else(ConfigDocument::default_path);
+        self.reload(path);
+        self.open = true;
+    }
+
+    fn reload(&mut self, path: PathBuf) {
+        self.editor = None;
+        self.message = None;
+        match Draft::load(path) {
+            Ok(d) => {
+                self.draft = Some(d);
+                self.load_error = None;
+            }
+            Err(e) => {
+                self.draft = None;
+                self.load_error = Some(e);
+            }
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, engine: &EngineHandle) {
+        if !self.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .default_size([760.0, 580.0])
+            .collapsible(false)
+            .show(ctx, |ui| self.body(ui, engine));
+        self.open &= open;
+    }
+
+    fn body(&mut self, ui: &mut Ui, engine: &EngineHandle) {
+        if let Some(e) = &self.load_error {
+            ui.label(RichText::new(format!("Cannot edit the config file: {e}")).color(RED));
+            ui.label("Fix the file in an editor, then open Settings again.");
+            return;
+        }
+        let Some(draft) = self.draft.as_mut() else { return };
+        let tab = self.tab.get_or_insert(Tab::Funds);
+        ui.horizontal(|ui| {
+            for (t, label) in [
+                (Tab::Funds, "Funds"),
+                (Tab::General, "General"),
+                (Tab::Sources, "Sources"),
+                (Tab::Keys, "API keys"),
+            ] {
+                ui.selectable_value(tab, t, label);
+            }
+        });
+        ui.separator();
+        let tab = *tab;
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height() - 70.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| match tab {
+                Tab::Funds => funds_tab(
+                    ui,
+                    draft,
+                    &mut self.editor,
+                    &mut self.search,
+                    &self.lookup,
+                    &mut self.message,
+                ),
+                Tab::General => general_tab(ui, draft),
+                Tab::Sources => sources_tab(ui, draft),
+                Tab::Keys => keys_tab(ui, draft, &mut self.show_secrets),
+            });
+        ui.separator();
+        let path = draft.doc.path().to_owned();
+        let editing = self.editor.is_some();
+        let (mut save, mut discard) = (false, false);
+        ui.horizontal(|ui| {
+            save = ui
+                .add_enabled(!editing, egui::Button::new("Save and apply"))
+                .on_disabled_hover_text("Finish or cancel the fund you are editing first")
+                .clicked();
+            discard = ui.button("Discard changes").clicked();
+            if ui
+                .button("Show file")
+                .on_hover_text("For settings not in this window: ticker overrides, country proxies, ADR listings")
+                .clicked()
+            {
+                reveal(&path);
+            }
+        });
+        if save {
+            match draft.save() {
+                Ok(cfg) => {
+                    engine.reload(cfg, Some(format!("Config: {}", path.display())));
+                    self.reload(path.clone());
+                    self.message = Some((true, format!("Saved to {} and applied.", path.display())));
+                }
+                Err(e) => self.message = Some((false, e)),
+            }
+        } else if discard {
+            self.reload(path.clone());
+        }
+        match &self.message {
+            Some((true, m)) => ui.label(RichText::new(m).color(GREEN)),
+            Some((false, m)) => ui.label(RichText::new(m).color(RED)),
+            None => ui.label(RichText::new(path.display().to_string()).small().color(MUTED)),
+        };
+    }
+}
+
+fn funds_tab(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    editor: &mut Option<FundEditor>,
+    search: &mut String,
+    lookup: &Lookup,
+    message: &mut Option<(bool, String)>,
+) {
+    // A fund picked from the search opens in the editor.
+    if let Some(picked) = {
+        let mut s = lookup.state.lock().expect("lookup lock");
+        s.picked.take().map(|p| (p, s.note.take()))
+    } {
+        let (entry, note) = picked;
+        if draft
+            .funds
+            .iter()
+            .any(|(f, _)| f.isin.eq_ignore_ascii_case(&entry.isin))
+        {
+            *message = Some((false, format!("{} is already in the list.", entry.name)));
+        } else {
+            *editor = Some(FundEditor::new(entry, None, note));
+        }
+    }
+
+    if let Some(ed) = editor.as_mut() {
+        let done = fund_editor(ui, ed);
+        match done {
+            Some(true) => match ed.finish() {
+                Ok(entry) => {
+                    match ed.index {
+                        Some(i) => draft.funds[i].0 = entry,
+                        None => {
+                            draft.funds.push((entry, None));
+                            search.clear();
+                            lookup.state.lock().expect("lookup lock").hits.clear();
+                        }
+                    }
+                    *editor = None;
+                    *message = Some((true, "Click Save and apply to use the change.".into()));
+                }
+                Err(e) => ed.error = Some(e),
+            },
+            Some(false) => *editor = None,
+            None => {}
+        }
+        return;
+    }
+
+    ui.label(RichText::new("Your funds").strong());
+    if draft.funds.is_empty() {
+        ui.label(RichText::new("No funds yet. Add one below.").color(MUTED));
+    }
+    let mut edit = None;
+    let mut remove = None;
+    egui::Grid::new("settings_funds")
+        .striped(true)
+        .spacing([14.0, 4.0])
+        .show(ui, |ui| {
+            for h in ["Fund", "ISIN", "NAV", "Valuation point", ""] {
+                ui.label(RichText::new(h).small().color(MUTED));
+            }
+            ui.end_row();
+            for (i, (f, _)) in draft.funds.iter().enumerate() {
+                ui.label(&f.name);
+                ui.label(&f.isin);
+                ui.label(if f.nav_currency.is_empty() {
+                    draft.base_currency.clone()
+                } else {
+                    f.nav_currency.clone()
+                });
+                ui.label(if f.valuation_point.is_empty() {
+                    "16:00 Europe/Stockholm (default)"
+                } else {
+                    &f.valuation_point
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("Edit").clicked() {
+                        edit = Some(i);
+                    }
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    if let Some(i) = edit {
+        *editor = Some(FundEditor::new(draft.funds[i].0.clone(), Some(i), None));
+    }
+    if let Some(i) = remove {
+        let (f, original) = draft.funds.remove(i);
+        if let Some(isin) = original {
+            draft.removed.push(isin);
+        }
+        *message = Some((true, format!("Removed {}. Click Save and apply to confirm.", f.name)));
+    }
+
+    ui.add_space(12.0);
+    ui.label(RichText::new("Add a fund").strong());
+    ui.label(RichText::new("Search Avanza by name or ISIN, or enter the details yourself.").color(MUTED));
+    let state = lookup.state.lock().expect("lookup lock");
+    let busy = state.busy;
+    let hits = state.hits.clone();
+    let error = state.error.clone();
+    drop(state);
+    ui.horizontal(|ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text("e.g. Robur Technology or SE0000538944")
+                .desired_width(320.0),
+        );
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (ui.add_enabled(!busy, egui::Button::new("Search")).clicked() || enter) && !search.trim().is_empty() {
+            lookup.state.lock().expect("lookup lock").hits.clear();
+            lookup.search(ui.ctx(), search.trim().to_owned());
+        }
+        if ui.button("Enter manually").clicked() {
+            *editor = Some(FundEditor::new(FundEntry::default(), None, None));
+        }
+        if busy {
+            ui.spinner();
+        }
+    });
+    if let Some(e) = error {
+        ui.label(RichText::new(e).color(RED));
+    }
+    for hit in hits {
+        if ui
+            .add_enabled(!busy, egui::Button::new(&hit.name))
+            .on_hover_text("Fill in the details from Avanza's fund guide")
+            .clicked()
+        {
+            lookup.pick(ui.ctx(), hit);
+        }
+    }
+}
+
+/// The fund editor. `Some(true)` when done, `Some(false)` when cancelled.
+fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
+    let title = if ed.index.is_some() { "Edit fund" } else { "New fund" };
+    ui.label(RichText::new(title).strong());
+    egui::Grid::new("fund_editor")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("ISIN");
+            ui.add(egui::TextEdit::singleline(&mut ed.entry.isin).desired_width(200.0));
+            ui.end_row();
+            ui.label("Name");
+            ui.add(egui::TextEdit::singleline(&mut ed.entry.name).desired_width(360.0));
+            ui.end_row();
+            ui.label("NAV currency");
+            currency_combo(ui, "fund_ccy", &mut ed.entry.nav_currency, true);
+            ui.end_row();
+            ui.label("Valuation point");
+            ui.vertical(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.entry.valuation_point)
+                        .hint_text("16:00 Europe/Stockholm")
+                        .desired_width(260.0),
+                );
+                ui.horizontal(|ui| {
+                    // Offer both kinds in the fund's own time zone.
+                    let tz = ed
+                        .entry
+                        .valuation_point
+                        .split_whitespace()
+                        .last()
+                        .filter(|z| z.contains('/'))
+                        .unwrap_or("Europe/Stockholm")
+                        .to_owned();
+                    for vp in [format!("16:00 {tz}"), format!("close 23:00 {tz}")] {
+                        if ui.small_button(&vp).clicked() {
+                            ed.entry.valuation_point = vp;
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "\"HH:MM Zone\" prices all holdings at that moment; \"close HH:MM Zone\" uses each \
+                         market's last close before that time.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            });
+            ui.end_row();
+            ui.label("Currency hedged");
+            ui.checkbox(&mut ed.entry.hedged, "the share class hedges currency risk");
+            ui.end_row();
+        });
+    if let Some(n) = &ed.note {
+        ui.label(RichText::new(n).small().color(MUTED));
+    }
+    egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+        egui::Grid::new("fund_editor_adv")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Calendar");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.entry.calendar)
+                        .hint_text("from the time zone, e.g. XSTO")
+                        .desired_width(200.0),
+                );
+                ui.end_row();
+                ui.label("Holdings sources");
+                order_field(ui, &mut ed.default_holdings, &mut ed.holdings);
+                ui.end_row();
+                ui.label("NAV sources");
+                order_field(ui, &mut ed.default_nav, &mut ed.nav);
+                ui.end_row();
+                ui.label("Proxies");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.proxies)
+                        .hint_text("default ACWI, e.g. QQQ")
+                        .desired_width(260.0),
+                );
+                ui.end_row();
+                ui.label("Source keys");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.source_keys)
+                        .hint_text("e.g. ishares=https://…, avanza=363")
+                        .desired_width(360.0),
+                );
+                ui.end_row();
+            });
+    });
+    if let Some(e) = &ed.error {
+        ui.label(RichText::new(e).color(RED));
+    }
+    let mut out = None;
+    ui.horizontal(|ui| {
+        if ui.button("Done").clicked() {
+            out = Some(true);
+        }
+        if ui.button("Cancel").clicked() {
+            out = Some(false);
+        }
+    });
+    out
+}
+
+fn order_field(ui: &mut Ui, use_default: &mut bool, text: &mut String) {
+    ui.horizontal(|ui| {
+        ui.checkbox(use_default, "default");
+        ui.add_enabled(
+            !*use_default,
+            egui::TextEdit::singleline(text)
+                .hint_text("comma-separated, in order")
+                .desired_width(280.0),
+        );
+    });
+}
+
+fn currency_combo(ui: &mut Ui, id: &str, value: &mut String, allow_default: bool) {
+    let shown = if value.is_empty() {
+        "base currency"
+    } else {
+        value.as_str()
+    }
+    .to_owned();
+    egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+        if allow_default {
+            ui.selectable_value(value, String::new(), "base currency");
+        }
+        for c in CURRENCIES {
+            ui.selectable_value(value, c.to_owned(), c);
+        }
+    });
+}
+
+fn general_tab(ui: &mut Ui, d: &mut Draft) {
+    let default_data = d.defaults.data_dir().display().to_string();
+    egui::Grid::new("general")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Show results in");
+            currency_combo(ui, "base_ccy", &mut d.base_currency, false);
+            ui.end_row();
+            ui.label("Update every");
+            ui.add(
+                egui::DragValue::new(&mut d.refresh_seconds)
+                    .range(10..=3600)
+                    .suffix(" s"),
+            )
+            .on_hover_text("While a market the funds invest in is open");
+            ui.end_row();
+            for (label, value, hint) in [
+                ("Data folder", &mut d.data_dir, default_data.clone()),
+                (
+                    "Holdings files",
+                    &mut d.holdings_dir,
+                    format!("{default_data}/holdings"),
+                ),
+                ("NAV files", &mut d.navs_dir, format!("{default_data}/navs")),
+            ] {
+                ui.label(label);
+                ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(420.0));
+                ui.end_row();
+            }
+        });
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(
+            "Empty folders use the defaults shown. The data folder holds the database; changing it starts \
+             from an empty history.",
+        )
+        .small()
+        .color(MUTED),
+    );
+}
+
+fn sources_tab(ui: &mut Ui, d: &mut Draft) {
+    ui.label(RichText::new("Default order of sources").strong());
+    ui.label(
+        RichText::new("Tried in order until one has the fund. A fund can set its own order under Advanced.")
+            .color(MUTED),
+    );
+    ui.add_space(6.0);
+    for (title, text, help) in [
+        ("Holdings", &mut d.holdings_order, HOLDINGS_SOURCES),
+        ("NAV", &mut d.nav_order, NAV_SOURCES),
+    ] {
+        ui.label(title);
+        ui.add(egui::TextEdit::singleline(text).desired_width(520.0));
+        for (id, what) in help {
+            ui.label(RichText::new(format!("{id}: {what}")).small().color(MUTED));
+        }
+        ui.add_space(8.0);
+    }
+}
+
+fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
+    ui.label(
+        RichText::new(
+            "All optional. An environment variable wins over a value saved here; saved values stay in \
+             your local config file.",
+        )
+        .color(MUTED),
+    );
+    ui.checkbox(show, "Show values");
+    ui.add_space(6.0);
+    for (key, c) in &mut d.credentials {
+        let (title, what) = match key {
+            CredentialKey::OpenFigi => (
+                "OpenFIGI API key",
+                "Higher rate limits when looking up holdings' symbols.",
+            ),
+            CredentialKey::SecUserAgent => (
+                "SEC contact",
+                "Your name and email, e.g. \"Jane Doe jane@example.com\". The SEC asks programs to identify \
+                 themselves; only needed for the sec_nport holdings source.",
+            ),
+            CredentialKey::Eodhd => ("EODHD API key", "Paid NAV source (eodhd)."),
+        };
+        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(what).small().color(MUTED));
+        let env_name = if c.env.trim().is_empty() {
+            key.default_env().to_owned()
+        } else {
+            c.env.trim().to_owned()
+        };
+        egui::Grid::new(("cred", key.toml_key()))
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("Value");
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.value)
+                        .password(!*show)
+                        .desired_width(360.0),
+                );
+                ui.end_row();
+                ui.label("Environment variable");
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.env)
+                        .hint_text(key.default_env())
+                        .desired_width(200.0),
+                );
+                ui.end_row();
+            });
+        let from_env = std::env::var(&env_name).is_ok_and(|v| !v.trim().is_empty());
+        let status = if from_env {
+            format!("In use: from the environment variable {env_name}.")
+        } else if !c.value.trim().is_empty() {
+            "In use: the value above.".to_owned()
+        } else {
+            "Not set.".to_owned()
+        };
+        ui.label(RichText::new(status).small().color(MUTED));
+        ui.add_space(10.0);
+    }
+}
+
+/// Show the file in the system's file manager.
+fn reveal(path: &std::path::Path) {
+    let result = if cfg!(windows) {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg("-R").arg(path).spawn()
+    } else {
+        std::process::Command::new("xdg-open")
+            .arg(path.parent().unwrap_or(path))
+            .spawn()
+    };
+    if let Err(e) = result {
+        tracing::warn!("cannot show {}: {e}", path.display());
+    }
+}
+
+fn join(items: &[String]) -> String {
+    items.join(", ")
+}
+
+fn split(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_parses_lists_and_keys() {
+        let mut ed = FundEditor::new(
+            FundEntry {
+                isin: "SE0000538944".into(),
+                name: "Tech".into(),
+                ..FundEntry::default()
+            },
+            None,
+            None,
+        );
+        assert!(ed.default_holdings && ed.default_nav);
+        ed.default_nav = false;
+        ed.nav = "avanza, yahoo:0P0000.ST ,".into();
+        ed.proxies = "QQQ".into();
+        ed.source_keys = "avanza=363".into();
+        let e = ed.finish().unwrap();
+        assert_eq!(e.holdings, None);
+        assert_eq!(e.nav.unwrap(), ["avanza", "yahoo:0P0000.ST"]);
+        assert_eq!(e.proxies, ["QQQ"]);
+        assert_eq!(e.source_keys["avanza"], "363");
+        ed.source_keys = "avanza".into();
+        assert!(ed.finish().unwrap_err().contains("source=key"));
+    }
+
+    #[test]
+    fn draft_round_trip_saves_and_removes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(
+            &path,
+            "# mine\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Ny Teknik\"\n",
+        )
+        .unwrap();
+        let mut d = Draft::load(path.clone()).unwrap();
+        d.funds[0].0.name = "Ny Teknik A".into();
+        d.funds.push((
+            FundEntry {
+                isin: "SE0000538944".into(),
+                name: "Tech".into(),
+                ..FundEntry::default()
+            },
+            None,
+        ));
+        d.refresh_seconds = 45;
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.funds.len(), 2);
+        assert_eq!(cfg.refresh_seconds, 45);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# mine\n[[fund]]"), "{text}");
+        // Unchanged settings are not written out.
+        assert!(
+            !text.contains("base_currency") && !text.contains("[defaults]"),
+            "{text}"
+        );
+
+        let mut d = Draft::load(path.clone()).unwrap();
+        let (_, isin) = d.funds.remove(0);
+        d.removed.push(isin.unwrap());
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.funds.len(), 1);
+        assert_eq!(cfg.funds[0].name, "Tech");
+    }
+}

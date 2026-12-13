@@ -1,6 +1,6 @@
 //! Avanza's public fund pages (unofficial JSON endpoints, no login).
 //!
-//! * `POST /_api/search/filtered-search` finds a fund's order book id by ISIN.
+//! * `POST /_api/search/filtered-search` finds funds by name or ISIN.
 //! * `GET /_api/fund-guide/guide/{id}` has the latest NAV, the top holdings
 //!   (about 25, with ISIN, currency and country) and a full country breakdown.
 //! * `GET /_api/fund-guide/chart/{id}/{from}/{to}?raw=true` has daily NAVs.
@@ -35,7 +35,17 @@ struct SearchResponse {
 struct SearchHit {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    title: String,
     order_book_id: Option<String>,
+}
+
+/// A fund found by [`AvanzaClient::search_funds`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FundHit {
+    /// Order book id, for [`AvanzaClient::guide`].
+    pub id: String,
+    pub name: String,
 }
 
 /// The parts of a fund guide Fondkoll uses.
@@ -157,25 +167,7 @@ impl AvanzaClient {
         if let Some(hit) = self.ids.lock().expect("ids lock").get(&isin) {
             return Ok(hit.clone());
         }
-        let url = format!("{}/_api/search/filtered-search", self.base_url);
-        let body = serde_json::json!({
-            "query": isin.as_str(),
-            "searchFilter": { "types": [] },
-            "pagination": { "from": 0, "size": 10 },
-        });
-        let resp: SearchResponse = send_with_retry(
-            || self.http.post(&url).json(&body),
-            Retry::default(),
-            Some(&self.limiter),
-        )
-        .await?
-        .json()
-        .await?;
-        let id = resp
-            .hits
-            .into_iter()
-            .find(|h| h.kind == "FUND")
-            .and_then(|h| h.order_book_id);
+        let id = self.search_funds(isin.as_str()).await?.into_iter().next().map(|h| h.id);
         // Searching by ISIN can match text in other funds' descriptions;
         // confirm with the guide.
         let id = match id {
@@ -187,6 +179,35 @@ impl AvanzaClient {
         };
         self.ids.lock().expect("ids lock").insert(isin, id.clone());
         Ok(id)
+    }
+
+    /// Funds matching a name or ISIN, best match first.
+    pub async fn search_funds(&self, query: &str) -> Result<Vec<FundHit>> {
+        let url = format!("{}/_api/search/filtered-search", self.base_url);
+        let body = serde_json::json!({
+            "query": query,
+            "searchFilter": { "types": [] },
+            "pagination": { "from": 0, "size": 20 },
+        });
+        let resp: SearchResponse = send_with_retry(
+            || self.http.post(&url).json(&body),
+            Retry::default(),
+            Some(&self.limiter),
+        )
+        .await?
+        .json()
+        .await?;
+        Ok(resp
+            .hits
+            .into_iter()
+            .filter(|h| h.kind == "FUND")
+            .filter_map(|h| {
+                Some(FundHit {
+                    id: h.order_book_id?,
+                    name: h.title,
+                })
+            })
+            .collect())
     }
 
     pub async fn guide(&self, id: &str) -> Result<FundGuide> {

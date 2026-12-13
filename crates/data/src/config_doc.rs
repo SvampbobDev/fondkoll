@@ -1,0 +1,463 @@
+//! Editing `fondkoll.toml` from the settings window.
+//!
+//! Changes are made to the parsed document, so comments, layout and keys the
+//! settings window does not manage (ticker overrides, proxy tables, …) stay
+//! as they are. Every save is checked by parsing the result as a [`Config`]
+//! before the file is replaced, and the file is replaced atomically.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use fondkoll_core::{Currency, Isin, ValuationPoint};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
+
+use crate::config::{Config, FILE_NAME, FundConfig};
+use crate::error::{DataError, Result};
+
+/// The three credentials in `[api]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialKey {
+    OpenFigi,
+    SecUserAgent,
+    Eodhd,
+}
+
+impl CredentialKey {
+    pub const ALL: [CredentialKey; 3] = [
+        CredentialKey::OpenFigi,
+        CredentialKey::SecUserAgent,
+        CredentialKey::Eodhd,
+    ];
+
+    pub fn toml_key(self) -> &'static str {
+        match self {
+            CredentialKey::OpenFigi => "openfigi_key",
+            CredentialKey::SecUserAgent => "sec_user_agent",
+            CredentialKey::Eodhd => "eodhd_key",
+        }
+    }
+
+    /// Environment variable read when the config names none.
+    pub fn default_env(self) -> &'static str {
+        match self {
+            CredentialKey::OpenFigi => "OPENFIGI_API_KEY",
+            CredentialKey::SecUserAgent => "FONDKOLL_SEC_UA",
+            CredentialKey::Eodhd => "EODHD_API_KEY",
+        }
+    }
+}
+
+/// One credential as stored in the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CredentialEntry {
+    /// Environment variable name; empty means the default.
+    pub env: String,
+    /// Value kept in the file; empty means none.
+    pub value: String,
+}
+
+/// A fund as the settings window edits it. Empty strings and `None` mean
+/// "not set" (the default applies).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FundEntry {
+    pub isin: String,
+    pub name: String,
+    pub nav_currency: String,
+    pub valuation_point: String,
+    pub calendar: String,
+    pub hedged: bool,
+    /// Holdings sources in order; `None` uses `[defaults]`.
+    pub holdings: Option<Vec<String>>,
+    /// NAV sources in order; `None` uses `[defaults]`.
+    pub nav: Option<Vec<String>>,
+    pub proxies: Vec<String>,
+    pub source_keys: BTreeMap<String, String>,
+}
+
+impl FundEntry {
+    pub fn from_config(f: &FundConfig) -> Self {
+        FundEntry {
+            isin: f.isin.to_string(),
+            name: f.name.clone(),
+            nav_currency: f.nav_currency.map(|c| c.to_string()).unwrap_or_default(),
+            valuation_point: f.valuation_point.map(|v| v.to_string()).unwrap_or_default(),
+            calendar: f.calendar.clone().unwrap_or_default(),
+            hedged: f.hedged,
+            holdings: f.holdings.clone(),
+            nav: f.nav.clone(),
+            proxies: f.proxies.iter().map(ToString::to_string).collect(),
+            source_keys: f.source_keys.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+
+    /// The first problem with this entry, if any.
+    pub fn check(&self) -> std::result::Result<(), String> {
+        self.isin.trim().parse::<Isin>().map_err(|e| format!("ISIN: {e}"))?;
+        if self.name.trim().is_empty() {
+            return Err("the fund needs a name".into());
+        }
+        if !self.nav_currency.trim().is_empty() {
+            self.nav_currency
+                .trim()
+                .parse::<Currency>()
+                .map_err(|e| format!("NAV currency: {e}"))?;
+        }
+        if !self.valuation_point.trim().is_empty() {
+            self.valuation_point
+                .trim()
+                .parse::<ValuationPoint>()
+                .map_err(|e| format!("valuation point: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Write this entry into a `[[fund]]` table, keeping keys it does not
+    /// manage (such as `ticker_overrides`).
+    fn write_to(&self, t: &mut Table) {
+        let set_str = |t: &mut Table, key: &str, v: &str| {
+            let v = v.trim();
+            if v.is_empty() {
+                t.remove(key);
+            } else {
+                t[key] = value(v);
+            }
+        };
+        set_str(t, "isin", &self.isin.trim().to_uppercase());
+        set_str(t, "name", &self.name);
+        set_str(t, "nav_currency", &self.nav_currency.trim().to_uppercase());
+        set_str(t, "valuation_point", &self.valuation_point);
+        set_str(t, "calendar", &self.calendar.trim().to_uppercase());
+        if self.hedged {
+            t["hedged"] = value(true);
+        } else {
+            t.remove("hedged");
+        }
+        let set_list = |t: &mut Table, key: &str, list: Option<&[String]>| match list {
+            Some(l) => t[key] = value(array(l)),
+            None => {
+                t.remove(key);
+            }
+        };
+        set_list(t, "holdings", self.holdings.as_deref());
+        set_list(t, "nav", self.nav.as_deref());
+        set_list(t, "proxies", (!self.proxies.is_empty()).then_some(&self.proxies[..]));
+        if self.source_keys.is_empty() {
+            t.remove("source_keys");
+        } else {
+            let mut keys = InlineTable::new();
+            for (k, v) in &self.source_keys {
+                keys.insert(k.trim(), Value::from(v.trim()));
+            }
+            t["source_keys"] = value(keys);
+        }
+    }
+}
+
+fn array(items: &[String]) -> Array {
+    items.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect()
+}
+
+/// `fondkoll.toml` opened for editing.
+#[derive(Debug, Clone)]
+pub struct ConfigDocument {
+    doc: DocumentMut,
+    path: PathBuf,
+}
+
+impl ConfigDocument {
+    /// Open `path`, or start an empty document if it does not exist yet.
+    pub fn open(path: &Path) -> Result<Self> {
+        let doc = match std::fs::read_to_string(path) {
+            Ok(text) => text
+                .parse::<DocumentMut>()
+                .map_err(|e| DataError::Config(format!("{}: {e}", path.display())))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => DocumentMut::new(),
+            Err(e) => return Err(DataError::Config(format!("cannot read {}: {e}", path.display()))),
+        };
+        Ok(ConfigDocument {
+            doc,
+            path: path.to_owned(),
+        })
+    }
+
+    /// Where settings are saved when no config file was found:
+    /// `%APPDATA%\fondkoll\fondkoll.toml` on Windows.
+    pub fn default_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("fondkoll")
+            .join(FILE_NAME)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The document as it would be saved.
+    pub fn text(&self) -> String {
+        self.doc.to_string()
+    }
+
+    /// The document as a [`Config`], or why it is not valid.
+    pub fn config(&self) -> Result<Config> {
+        let mut cfg = Config::from_toml(&self.text())?;
+        cfg.path = Some(self.path.clone());
+        Ok(cfg)
+    }
+
+    pub fn set_base_currency(&mut self, c: Currency) {
+        self.doc["base_currency"] = value(c.to_string());
+    }
+
+    pub fn set_refresh_seconds(&mut self, s: u64) {
+        self.doc["refresh_seconds"] = value(i64::try_from(s).unwrap_or(i64::MAX));
+    }
+
+    /// Set `data_dir`, `holdings_dir` or `navs_dir`; empty removes it.
+    pub fn set_dir(&mut self, key: &str, dir: &str) {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            self.doc.remove(key);
+        } else {
+            self.doc[key] = value(dir.replace('\\', "/"));
+        }
+    }
+
+    pub fn credential(&self, key: CredentialKey) -> CredentialEntry {
+        let item = self.doc.get("api").and_then(|a| a.get(key.toml_key()));
+        let get = |k: &str| {
+            item.and_then(|i| i.get(k))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        CredentialEntry {
+            env: get("env"),
+            value: get("value"),
+        }
+    }
+
+    pub fn set_credential(&mut self, key: CredentialKey, c: &CredentialEntry) {
+        let api = self.table_mut("api");
+        let (env, val) = (c.env.trim(), c.value.trim());
+        if env.is_empty() && val.is_empty() {
+            api.remove(key.toml_key());
+            return;
+        }
+        let mut t = InlineTable::new();
+        if !env.is_empty() {
+            t.insert("env", Value::from(env));
+        }
+        if !val.is_empty() {
+            t.insert("value", Value::from(val));
+        }
+        api[key.toml_key()] = value(t);
+    }
+
+    /// Set the default source order for holdings and NAVs.
+    pub fn set_default_sources(&mut self, holdings: &[String], nav: &[String]) {
+        let d = self.table_mut("defaults");
+        d["holdings"] = value(array(holdings));
+        d["nav"] = value(array(nav));
+    }
+
+    /// Add a fund, or update the one with the same ISIN (or `previous_isin`,
+    /// when the ISIN itself was edited).
+    pub fn upsert_fund(&mut self, f: &FundEntry, previous_isin: Option<&str>) -> Result<()> {
+        f.check().map_err(DataError::Config)?;
+        let funds = self.funds_mut();
+        let wanted = |t: &Table, isin: &str| {
+            t.get("isin")
+                .and_then(|i| i.as_str())
+                .is_some_and(|i| i.eq_ignore_ascii_case(isin.trim()))
+        };
+        let at = previous_isin
+            .and_then(|p| funds.iter().position(|t| wanted(t, p)))
+            .or_else(|| funds.iter().position(|t| wanted(t, &f.isin)));
+        match at.and_then(|i| funds.get_mut(i)) {
+            Some(t) => f.write_to(t),
+            None => {
+                let mut t = Table::new();
+                f.write_to(&mut t);
+                funds.push(t);
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the fund with this ISIN; false if there was none.
+    pub fn remove_fund(&mut self, isin: &str) -> bool {
+        let funds = self.funds_mut();
+        let at = funds.iter().position(|t| {
+            t.get("isin")
+                .and_then(|i| i.as_str())
+                .is_some_and(|i| i.eq_ignore_ascii_case(isin))
+        });
+        match at {
+            Some(i) => {
+                funds.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Check the document and write it to its path (atomically, creating
+    /// the folder if needed). Returns the saved config.
+    pub fn save(&self) -> Result<Config> {
+        let cfg = self.config()?;
+        if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| DataError::Config(format!("cannot create {}: {e}", dir.display())))?;
+        }
+        let tmp = self.path.with_extension("toml.tmp");
+        std::fs::write(&tmp, self.text())
+            .map_err(|e| DataError::Config(format!("cannot write {}: {e}", tmp.display())))?;
+        std::fs::rename(&tmp, &self.path)
+            .map_err(|e| DataError::Config(format!("cannot replace {}: {e}", self.path.display())))?;
+        Ok(cfg)
+    }
+
+    fn table_mut(&mut self, key: &str) -> &mut Table {
+        if !self.doc.get(key).is_some_and(Item::is_table) {
+            self.doc[key] = Item::Table(Table::new());
+        }
+        self.doc[key].as_table_mut().expect("just made a table")
+    }
+
+    fn funds_mut(&mut self) -> &mut ArrayOfTables {
+        if !self.doc.get("fund").is_some_and(Item::is_array_of_tables) {
+            self.doc["fund"] = Item::ArrayOfTables(ArrayOfTables::new());
+        }
+        self.doc["fund"]
+            .as_array_of_tables_mut()
+            .expect("just made an array of tables")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const START: &str = r#"# My funds.
+base_currency = "SEK"
+
+# Keys stay local.
+[api]
+eodhd_key = { env = "EODHD_API_KEY" }   # paid
+
+[[fund]]
+isin = "SE0000709123"
+name = "Ny Teknik"
+valuation_point = "close 23:00 Europe/Stockholm"
+[fund.ticker_overrides]
+"TW0002330008" = "TSM"   # keep this
+"#;
+
+    fn doc(dir: &tempfile::TempDir) -> ConfigDocument {
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(&path, START).unwrap();
+        ConfigDocument::open(&path).unwrap()
+    }
+
+    #[test]
+    fn edits_keep_comments_and_unmanaged_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        d.set_refresh_seconds(30);
+        let mut f = FundEntry::from_config(&d.config().unwrap().funds[0]);
+        f.name = "Swedbank Robur Ny Teknik A".into();
+        f.nav = Some(vec!["avanza".into()]);
+        d.upsert_fund(&f, None).unwrap();
+        d.upsert_fund(
+            &FundEntry {
+                isin: "se0000538944".into(),
+                name: "Swedbank Robur Technology A".into(),
+                nav_currency: "sek".into(),
+                ..FundEntry::default()
+            },
+            None,
+        )
+        .unwrap();
+        let cfg = d.save().unwrap();
+
+        let text = std::fs::read_to_string(d.path()).unwrap();
+        for kept in ["# My funds.", "# Keys stay local.", "# paid", "# keep this"] {
+            assert!(text.contains(kept), "lost {kept:?} in\n{text}");
+        }
+        assert_eq!(cfg.refresh_seconds, 30);
+        assert_eq!(cfg.funds.len(), 2);
+        assert_eq!(cfg.funds[0].name, "Swedbank Robur Ny Teknik A");
+        assert_eq!(cfg.funds[0].nav.as_deref(), Some(&["avanza".to_string()][..]));
+        assert_eq!(cfg.funds[0].ticker_overrides.len(), 1);
+        assert_eq!(cfg.funds[1].isin.as_str(), "SE0000538944");
+        assert_eq!(cfg.funds[1].nav_currency, Some(Currency::SEK));
+        assert_eq!(cfg.path.as_deref(), Some(d.path()));
+    }
+
+    #[test]
+    fn credentials_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        assert_eq!(d.credential(CredentialKey::Eodhd).env, "EODHD_API_KEY");
+        d.set_credential(
+            CredentialKey::SecUserAgent,
+            &CredentialEntry {
+                env: String::new(),
+                value: "Test User test@example.org".into(),
+            },
+        );
+        d.set_credential(CredentialKey::Eodhd, &CredentialEntry::default());
+        assert!(d.remove_fund("SE0000709123"));
+        assert!(!d.remove_fund("SE0000709123"));
+        let cfg = d.config().unwrap();
+        assert!(cfg.funds.is_empty());
+        assert_eq!(
+            cfg.api.sec_user_agent.value.as_deref(),
+            Some("Test User test@example.org")
+        );
+        assert!(cfg.api.eodhd_key.env.is_none());
+    }
+
+    #[test]
+    fn invalid_entries_are_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        let bad = FundEntry {
+            isin: "SE0000000001".into(),
+            name: "Bad".into(),
+            ..FundEntry::default()
+        };
+        assert!(d.upsert_fund(&bad, None).is_err());
+        let bad_vp = FundEntry {
+            isin: "SE0000538944".into(),
+            name: "Tech".into(),
+            valuation_point: "noon".into(),
+            ..FundEntry::default()
+        };
+        assert!(bad_vp.check().unwrap_err().contains("valuation point"));
+        d.set_refresh_seconds(5); // below the minimum
+        assert!(d.save().is_err());
+        assert_eq!(std::fs::read_to_string(d.path()).unwrap(), START);
+    }
+
+    #[test]
+    fn new_file_in_new_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("fondkoll.toml");
+        let mut d = ConfigDocument::open(&path).unwrap();
+        d.set_base_currency(Currency::EUR);
+        d.upsert_fund(
+            &FundEntry {
+                isin: "SE0000538944".into(),
+                name: "Tech".into(),
+                ..FundEntry::default()
+            },
+            None,
+        )
+        .unwrap();
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.base_currency, Currency::EUR);
+        assert!(path.is_file());
+    }
+}
