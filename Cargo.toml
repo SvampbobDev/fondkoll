@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/data", "crates/engine", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+fondkoll-core = { path = "crates/core" }
+fondkoll-data = { path = "crates/data" }
+fondkoll-engine = { path = "crates/engine" }
+
+chrono = { version = "0.4.46", features = ["serde"] }
+chrono-tz = "0.10.4"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+approx = "0.7.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

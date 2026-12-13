@@ -1,0 +1,149 @@
+//! A heuristic 0–1 confidence score for an estimate.
+//!
+//! The weights here are starting values; stage 6 calibrates them against the
+//! realised estimation errors.
+
+use serde::{Deserialize, Serialize};
+
+/// Inputs to the confidence score.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ConfidenceInputs {
+    /// Share of the fund priced individually (0–1).
+    pub coverage: f64,
+    /// Weight modelled by a residual/proxy model (0–1).
+    pub residual_weight: f64,
+    /// R² of the residual model (0–1).
+    pub residual_quality: f64,
+    /// Share of the covered weight priced from its own listing rather than a proxy (0–1).
+    pub live_share: f64,
+    /// Age of the holdings in days; `None` for proxy-only funds.
+    pub holdings_age_days: Option<i64>,
+    /// Historical standard deviation of (estimate − actual) daily returns.
+    pub tracking_error: Option<f64>,
+    /// Some FX rate was missing.
+    pub missing_fx: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfidenceLevel {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Confidence {
+    pub score: f64,
+    pub level: ConfidenceLevel,
+}
+
+/// Tracking error (daily) at which the tracking factor halves.
+const TE_HALF: f64 = 0.005;
+/// Holdings age at which the age factor reaches its floor.
+const AGE_FLOOR_DAYS: f64 = 365.0;
+const AGE_FLOOR: f64 = 0.6;
+
+impl Confidence {
+    pub fn score(i: &ConfidenceInputs) -> Confidence {
+        let clamp01 = |x: f64| if x.is_finite() { x.clamp(0.0, 1.0) } else { 0.0 };
+
+        // How much of the fund is explained: priced weight counts fully, the
+        // residual model counts by its fit.
+        let explained = clamp01(clamp01(i.coverage) + clamp01(i.residual_weight) * clamp01(i.residual_quality));
+
+        // Proxies are less precise than the holding's own price.
+        let live_factor = 0.7 + 0.3 * clamp01(i.live_share);
+
+        let age_factor = i.holdings_age_days.map_or(1.0, |d| {
+            let d = (d.max(0) as f64).min(AGE_FLOOR_DAYS);
+            1.0 - (1.0 - AGE_FLOOR) * d / AGE_FLOOR_DAYS
+        });
+
+        let te_factor = i
+            .tracking_error
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .map_or(1.0, |t| 1.0 / (1.0 + t / TE_HALF));
+
+        let fx_factor = if i.missing_fx { 0.8 } else { 1.0 };
+
+        let score = clamp01(explained * live_factor * age_factor * te_factor * fx_factor);
+        let level = if score >= 0.75 {
+            ConfidenceLevel::High
+        } else if score >= 0.5 {
+            ConfidenceLevel::Medium
+        } else {
+            ConfidenceLevel::Low
+        };
+        Confidence { score, level }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> ConfidenceInputs {
+        ConfidenceInputs {
+            coverage: 1.0,
+            residual_weight: 0.0,
+            residual_quality: 0.0,
+            live_share: 1.0,
+            holdings_age_days: Some(0),
+            tracking_error: None,
+            missing_fx: false,
+        }
+    }
+
+    #[test]
+    fn perfect_inputs_score_one() {
+        let c = Confidence::score(&base());
+        assert!((c.score - 1.0).abs() < 1e-12);
+        assert_eq!(c.level, ConfidenceLevel::High);
+    }
+
+    #[test]
+    fn each_factor_lowers_the_score() {
+        let full = Confidence::score(&base()).score;
+        let tweaks: [fn(&mut ConfidenceInputs); 5] = [
+            |i| i.coverage = 0.5,
+            |i| i.live_share = 0.0,
+            |i| i.holdings_age_days = Some(120),
+            |i| i.tracking_error = Some(0.003),
+            |i| i.missing_fx = true,
+        ];
+        for t in tweaks {
+            let mut i = base();
+            t(&mut i);
+            assert!(Confidence::score(&i).score < full);
+        }
+    }
+
+    #[test]
+    fn residual_model_adds_by_quality() {
+        let mut i = base();
+        i.coverage = 0.5;
+        let without = Confidence::score(&i).score;
+        i.residual_weight = 0.5;
+        i.residual_quality = 0.9;
+        let with = Confidence::score(&i).score;
+        assert!(with > without);
+        assert!((with - 0.95).abs() < 1e-12);
+    }
+
+    #[test]
+    fn garbage_inputs_stay_in_range() {
+        let i = ConfidenceInputs {
+            coverage: f64::NAN,
+            residual_weight: 7.0,
+            residual_quality: -1.0,
+            live_share: 2.0,
+            holdings_age_days: Some(-5),
+            tracking_error: Some(f64::INFINITY),
+            missing_fx: false,
+        };
+        let c = Confidence::score(&i);
+        assert!((0.0..=1.0).contains(&c.score));
+        assert_eq!(c.level, ConfidenceLevel::Low);
+    }
+}

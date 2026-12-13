@@ -1,0 +1,14 @@
+[package]
+name = "fondkoll-engine"
+description = "Orchestration for Fondkoll: live updates, backfill and accuracy jobs. Shared by the GUI and a future server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fondkoll-core.workspace = true
+fondkoll-data.workspace = true
+
+[lints]
+workspace = true
