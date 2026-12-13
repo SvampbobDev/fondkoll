@@ -65,9 +65,10 @@ market's last close before that time); parsing and instant maths are in `core/sr
 
 1. **Signals** (`engine/src/model.rs` + `engine/src/pricing.rs`). Each holding gets the best signal: own listing
    traded since `R` (`Live`) → ADR/GDR (`AltListing`, from `config/alt_listings.toml`) → country proxy while its
-   market is closed (`Proxy`, from `config/proxies.toml`) → `Stale` (flat) → `Untracked` (no listing).
+   market is closed (`Proxy`, from `config/proxies.toml`) → `Closed` (flat, and known to be: the market's
+   calendar shows no session since `R`) → `Stale` (flat, though the market has traded) → `Untracked` (no listing).
 2. **Sum** (`core/src/estimate.rs`, `Estimate::compute`). Contribution = `w · ((1+r)(1+fx) − 1)`; hedged share
-   classes drop the FX term. Coverage = weight with a `Live`/`AltListing`/`Proxy`/`Cash` signal.
+   classes drop the FX term. Coverage = weight with a `Live`/`AltListing`/`Proxy`/`Cash`/`Closed` signal.
 3. **Residual**. Untracked holdings plus the undisclosed weight are modelled by the fund regression when its R² is
    good enough, otherwise by country proxies weighted by the residual's country mix.
 4. **Tuning** (`engine/src/accuracy.rs`, `Tuning::from_finals`), from past finals vs. NAVs:
@@ -75,7 +76,9 @@ market's last close before that time); parsing and instant maths are in `core/sr
    * `residual_beta`: multiplier on the modelled part.
    * `tracking_error`: EWMA RMSE of the error; drives confidence and the "typical error" band.
 5. **Confidence** (`core/src/confidence.rs`): coverage + residual quality, live share, holdings age, tracking
-   error, missing FX → a 0–1 score and Low/Medium/High.
+   error, missing FX → a 0–1 score and Low/Medium/High. `data_score` is the same without the tracking factor;
+   it is what estimates store as `confidence`, and the typical error band is the tracking error × the finals' mean
+   `data_score` ÷ today's (so the track record is not counted twice).
 
 ## Storage
 

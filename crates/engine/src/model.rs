@@ -4,10 +4,12 @@
 //!
 //! 1. its own listing, once it has traded since the reference `R` (live);
 //! 2. an alternative listing (ADR/GDR) that has traded since `R`;
-//! 3. while its own market has not traded since `R` (stale): the country
-//!    proxy that traded most recently since `R`, with beta 1;
-//! 4. otherwise the holding stays stale (unchanged) or, without any listing,
-//!    untracked.
+//! 3. while its own market has not traded since `R`: the country proxy that
+//!    traded most recently since `R`, with beta 1;
+//! 4. otherwise, if its market has not opened since `R`, closed: unchanged,
+//!    and known to be (covered);
+//! 5. otherwise the holding stays stale (unchanged, not covered) or, without
+//!    any listing, untracked.
 //!
 //! Untracked holdings and the undisclosed remainder form the residual. It is
 //! modelled by the whole-fund regression on proxies when that fits well,
@@ -22,7 +24,7 @@ use fondkoll_core::{
     AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, Holding,
     PriceSignal, ResidualSignal, SignalStatus, Symbol,
 };
-use fondkoll_data::{CountryProxies, IntradayPoint, ResidualPart};
+use fondkoll_data::{CountryProxies, IntradayPoint, MarketCalendar, ResidualPart};
 
 use crate::fund::FundState;
 use crate::pricing::{self, NoSignal, PriceView, ReferenceData, SignalInput};
@@ -42,6 +44,8 @@ pub struct ModelContext<'a> {
     pub r: DateTime<Utc>,
     pub base_currency: Currency,
     pub proxies: &'a CountryProxies,
+    /// Trading hours, to tell a closed market from a missing price.
+    pub calendar: &'a dyn MarketCalendar,
 }
 
 /// A signal and the symbol it came from.
@@ -80,8 +84,17 @@ impl ModelContext<'_> {
             .map(|(_, sig, s)| (sig, s.clone()))
     }
 
-    /// The signal for holding `i`, or why there is none.
-    fn choose(&self, prices: &dyn PriceView, i: usize, h: &Holding) -> Result<Chosen, NoSignal> {
+    /// Whether market `mic` has been closed throughout `(R, at]`, so a listing
+    /// there is known not to have moved. False for markets without a calendar.
+    fn closed_since_r(&self, mic: Option<&str>, at: DateTime<Utc>) -> bool {
+        let Some(mic) = mic else {
+            return false;
+        };
+        !self.calendar.is_open(mic, self.r) && self.calendar.next_open(mic, self.r).is_some_and(|open| open > at)
+    }
+
+    /// The signal for holding `i` at `at`, or why there is none.
+    fn choose(&self, prices: &dyn PriceView, i: usize, h: &Holding, at: DateTime<Utc>) -> Result<Chosen, NoSignal> {
         let f = self.fund;
         let own = f.listings[i]
             .as_ref()
@@ -100,6 +113,9 @@ impl ModelContext<'_> {
         match own {
             Some((s, Ok(stale))) => match self.best_proxy(prices, h.country, true) {
                 Some((p, ps)) => Ok((PriceSignal::proxy(p.price_return, 1.0, p.currency), ps)),
+                None if self.closed_since_r(f.listings[i].as_ref().and_then(|l| l.mic.as_deref()), at) => {
+                    Ok((PriceSignal::closed(stale.currency), s))
+                }
                 None => Ok((stale, s)),
             },
             Some((_, Err(why))) => Err(why),
@@ -225,7 +241,7 @@ impl ModelContext<'_> {
                 if f.listings[i].is_none() && f.alts[i].is_none() {
                     return None;
                 }
-                self.choose(prices, i, h)
+                self.choose(prices, i, h, at)
                     .inspect_err(|why| {
                         let s = f.listings[i].as_ref().map(|l| l.symbol.to_string()).unwrap_or_default();
                         dropped.push((h.weight, s, *why));
@@ -340,7 +356,7 @@ impl ModelContext<'_> {
             by_region: by_weight(by_region),
             by_currency: by_weight(by_currency),
             missing_fx: est.missing_fx.clone(),
-            expected_error: f.tuning.expected_error(confidence.score),
+            expected_error: f.tuning.expected_error(confidence.data_score),
             residual: residual.map(|(r, raw, method)| ResidualView {
                 weight: est.residual_weight,
                 contribution: est.residual_contribution,
@@ -362,7 +378,7 @@ pub fn point(view: &EstimateView, ts: DateTime<Utc>, backfilled: bool) -> Intrad
         base_return: view.base_return,
         fx_return: view.fx_contribution,
         coverage: view.coverage,
-        confidence: view.confidence.score,
+        confidence: view.confidence.data_score,
         backfilled,
         residual: view
             .residual
@@ -391,7 +407,7 @@ mod tests {
     use approx::assert_relative_eq;
     use fondkoll_core::{FxSnapshot, HoldingsSnapshot, LinearModel, SecurityId, SourceKind};
     use fondkoll_data::resolve::MemoryCache;
-    use fondkoll_data::{Config, Listing, ListingKind, Quote};
+    use fondkoll_data::{Config, Listing, ListingKind, Quote, TomlCalendar};
     use std::sync::Arc;
 
     const R: &str = "2026-12-11T15:00:00Z";
@@ -412,9 +428,13 @@ mod tests {
     }
 
     fn listing(s: &str) -> Option<Listing> {
+        listing_on(s, None)
+    }
+
+    fn listing_on(s: &str, mic: Option<&str>) -> Option<Listing> {
         Some(Listing {
             symbol: Symbol::new(s),
-            mic: None,
+            mic: mic.map(str::to_owned),
             currency: Some(Currency::SEK),
             kind: ListingKind::Primary,
         })
@@ -507,19 +527,25 @@ mod tests {
         }
 
         fn estimate(&self) -> EstimateView {
+            self.estimate_at("2026-12-11T20:00:00Z")
+        }
+
+        fn estimate_at(&self, at: &str) -> EstimateView {
             let proxies = self.cfg.country_proxies();
+            let calendar = TomlCalendar::bundled();
             let ctx = ModelContext {
                 fund: &self.fund,
                 reference: &self.reference,
                 r: t(R),
                 base_currency: Currency::SEK,
                 proxies: &proxies,
+                calendar: &calendar,
             };
             let prices = LivePrices {
                 quotes: &self.quotes,
                 fx: &self.fx,
             };
-            ctx.estimate(&prices, t("2026-12-11T20:00:00Z")).unwrap().unwrap()
+            ctx.estimate(&prices, t(at)).unwrap().unwrap()
         }
     }
 
@@ -569,6 +595,57 @@ mod tests {
         assert_eq!(c.symbol.as_deref(), Some("NIY=F"));
         assert_relative_eq!(c.price_return, 0.01, epsilon = 1e-12);
         assert_relative_eq!(c.weight, 0.3);
+    }
+
+    /// The fixture with calendars: A.ST on Stockholm (open at R, Friday
+    /// 16:00), 7203.T on Tokyo (closed since Friday 07:00 CET), no ADR.
+    fn with_markets() -> Fixture {
+        let mut fx = Fixture::new();
+        fx.fund.alts = vec![None; 3];
+        fx.fund.listings = vec![
+            listing_on("A.ST", Some("XSTO")),
+            listing_on("7203.T", Some("XTKS")),
+            None,
+        ];
+        fx.quote("A.ST", 100.0, Currency::SEK, "2026-12-11T14:55:00Z");
+        fx.quote("7203.T", 2000.0, Currency::JPY, "2026-12-11T06:00:00Z");
+        fx
+    }
+
+    #[test]
+    fn market_closed_since_r_counts_as_covered() {
+        // Saturday: Tokyo has not opened since R, so 7203.T is known to be
+        // unchanged. Stockholm was still open at R and traded on after it, so
+        // A.ST's last price before R is stale.
+        let e = with_markets().estimate_at("2026-12-12T12:00:00Z");
+        assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.3);
+        assert_relative_eq!(status_of(&e, SignalStatus::Stale), 0.4);
+        assert_relative_eq!(e.coverage, 0.3, epsilon = 1e-12);
+        let c = e
+            .contributors
+            .iter()
+            .find(|c| c.status == SignalStatus::Closed)
+            .unwrap();
+        assert_eq!(c.symbol.as_deref(), Some("7203.T"));
+        assert_relative_eq!(c.price_return, 0.0);
+    }
+
+    #[test]
+    fn market_that_opened_since_r_without_a_price_is_stale() {
+        // Monday 03:00 UTC: Tokyo opened at 00:00 but no new price came in.
+        let e = with_markets().estimate_at("2026-12-14T03:00:00Z");
+        assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.0);
+        assert_relative_eq!(status_of(&e, SignalStatus::Stale), 0.7);
+        assert_relative_eq!(e.coverage, 0.0);
+    }
+
+    #[test]
+    fn live_proxy_beats_closed_market() {
+        let mut fx = with_markets();
+        fx.quote("NIY=F", 50_500.0, Currency::JPY, "2026-12-11T19:58:00Z");
+        let e = fx.estimate_at("2026-12-11T20:00:00Z");
+        assert_relative_eq!(status_of(&e, SignalStatus::Proxy), 0.3);
+        assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.0);
     }
 
     #[test]

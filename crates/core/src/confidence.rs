@@ -36,6 +36,11 @@ pub enum ConfidenceLevel {
 pub struct Confidence {
     pub score: f64,
     pub level: ConfidenceLevel,
+    /// The score without the tracking-error factor: how complete and fresh
+    /// today's inputs are, regardless of the fund's track record. Stored with
+    /// each estimate and compared across days, where the track record would
+    /// otherwise count twice.
+    pub data_score: f64,
 }
 
 /// Tracking error (daily) at which the tracking factor halves.
@@ -67,7 +72,8 @@ impl Confidence {
 
         let fx_factor = if i.missing_fx { 0.8 } else { 1.0 };
 
-        let score = clamp01(explained * live_factor * age_factor * te_factor * fx_factor);
+        let data_score = clamp01(explained * live_factor * age_factor * fx_factor);
+        let score = clamp01(data_score * te_factor);
         let level = if score >= 0.75 {
             ConfidenceLevel::High
         } else if score >= 0.5 {
@@ -75,7 +81,11 @@ impl Confidence {
         } else {
             ConfidenceLevel::Low
         };
-        Confidence { score, level }
+        Confidence {
+            score,
+            level,
+            data_score,
+        }
     }
 }
 
@@ -93,6 +103,19 @@ mod tests {
             tracking_error: None,
             missing_fx: false,
         }
+    }
+
+    #[test]
+    fn data_score_leaves_out_the_tracking_factor() {
+        let mut i = base();
+        i.coverage = 0.5;
+        i.tracking_error = Some(0.005);
+        let c = Confidence::score(&i);
+        assert!((c.data_score - 0.5).abs() < 1e-12);
+        assert!(
+            (c.score - 0.25).abs() < 1e-12,
+            "the tracking factor halves the score at 0.5 %"
+        );
     }
 
     #[test]

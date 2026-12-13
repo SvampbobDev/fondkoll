@@ -279,7 +279,7 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
                         if let Some(x) = e.expected_error {
                             ui.label("·");
                             ui.label(format!("typical error ±{:.2}%", x * 100.0)).on_hover_text(
-                                "Recent error of final estimates against published NAVs, scaled by today's confidence",
+                                "Recent error of final estimates against published NAVs, scaled by how complete today's data is",
                             );
                         }
                     });
@@ -734,7 +734,7 @@ fn confidence_label(ui: &mut Ui, e: &EstimateView) {
 
 fn status_text(s: SignalStatus) -> RichText {
     let color = match s {
-        SignalStatus::Live | SignalStatus::Cash => GREEN,
+        SignalStatus::Live | SignalStatus::Cash | SignalStatus::Closed => GREEN,
         SignalStatus::AltListing | SignalStatus::Proxy => AMBER,
         SignalStatus::Stale => MUTED,
         SignalStatus::Untracked => RED,

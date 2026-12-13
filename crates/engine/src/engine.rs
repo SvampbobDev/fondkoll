@@ -795,6 +795,7 @@ impl Engine {
             r,
             base_currency: self.cfg.base_currency,
             proxies: &self.tables.proxies,
+            calendar: &*self.sources.calendar,
         }))
     }
 
@@ -1146,6 +1147,7 @@ impl Engine {
                     r: prev,
                     base_currency: self.cfg.base_currency,
                     proxies: &self.tables.proxies,
+                    calendar: &*self.sources.calendar,
                 };
                 // The day's curve: an estimate at each 15-minute bar end of
                 // the fund's own listings.

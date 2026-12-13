@@ -278,7 +278,8 @@ impl Estimate {
     }
 
     /// Share of the covered weight whose signal is the holding's own or an
-    /// alternative listing (as opposed to a proxy). 1.0 when nothing is covered.
+    /// alternative listing, including a closed market's unchanged price (as
+    /// opposed to a proxy). 1.0 when nothing is covered.
     pub fn live_share(&self) -> f64 {
         let mut live = 0.0;
         let mut covered = 0.0;
@@ -287,7 +288,7 @@ impl Estimate {
                 covered += c.weight;
                 if matches!(
                     c.status,
-                    SignalStatus::Live | SignalStatus::AltListing | SignalStatus::Cash
+                    SignalStatus::Live | SignalStatus::AltListing | SignalStatus::Cash | SignalStatus::Closed
                 ) {
                     live += c.weight;
                 }
@@ -420,6 +421,17 @@ mod tests {
         assert_relative_eq!(e.nav_return, 0.02, epsilon = 1e-9);
         assert_relative_eq!(e.nav_to_base_fx, 0.01, epsilon = 1e-9);
         assert_relative_eq!(e.base_return, 1.02 * 1.01 - 1.0, epsilon = 1e-9);
+    }
+
+    #[test]
+    fn closed_holding_moves_with_fx_and_is_covered() {
+        let h = [holding(1.0, Currency::USD, AssetClass::Equity, "US")];
+        let s = [Some(PriceSignal::closed(Currency::USD))];
+        let fx = fx();
+        let e = Estimate::compute(&input(&h, &s, &fx)).unwrap();
+        assert_relative_eq!(e.nav_return, 0.02, epsilon = EPS);
+        assert_relative_eq!(e.coverage, 1.0, epsilon = EPS);
+        assert_relative_eq!(e.live_share(), 1.0, epsilon = EPS);
     }
 
     #[test]

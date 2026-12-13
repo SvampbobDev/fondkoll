@@ -123,6 +123,7 @@ pub struct IntradayPoint {
     /// FX part of `base_return`.
     pub fx_return: f64,
     pub coverage: f64,
+    /// Confidence without the tracking factor (`Confidence::data_score`).
     pub confidence: f64,
     /// Reconstructed after the fact from history rather than computed live.
     pub backfilled: bool,
@@ -166,6 +167,7 @@ pub struct FinalEstimate {
     pub nav_date: NaiveDate,
     pub estimated: f64,
     pub actual: Option<f64>,
+    /// Confidence without the tracking factor (`Confidence::data_score`).
     pub confidence: f64,
     pub coverage: f64,
     pub residual: ResidualPart,

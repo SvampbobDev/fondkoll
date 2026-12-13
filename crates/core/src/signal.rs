@@ -16,8 +16,11 @@ pub enum SignalStatus {
     Proxy,
     /// Cash: its value in its own currency does not move.
     Cash,
-    /// The market is closed and no proxy is available: the price is assumed
-    /// unchanged, but FX moves still apply.
+    /// The listing's market has not opened since the reference, so its price
+    /// is known to be unchanged; FX moves still apply.
+    Closed,
+    /// The market has traded since the reference but there is no newer price
+    /// and no proxy: the price is assumed unchanged, but FX moves still apply.
     Stale,
     /// No price source at all.
     Untracked,
@@ -28,7 +31,11 @@ impl SignalStatus {
     pub fn is_covered(self) -> bool {
         matches!(
             self,
-            SignalStatus::Live | SignalStatus::AltListing | SignalStatus::Proxy | SignalStatus::Cash
+            SignalStatus::Live
+                | SignalStatus::AltListing
+                | SignalStatus::Proxy
+                | SignalStatus::Cash
+                | SignalStatus::Closed
         )
     }
 
@@ -39,6 +46,7 @@ impl SignalStatus {
             SignalStatus::AltListing => "alt listing",
             SignalStatus::Proxy => "proxy",
             SignalStatus::Cash => "cash",
+            SignalStatus::Closed => "closed",
             SignalStatus::Stale => "stale",
             SignalStatus::Untracked => "untracked",
         }
@@ -78,6 +86,15 @@ impl PriceSignal {
         PriceSignal {
             status: SignalStatus::Proxy,
             price_return: beta * proxy_return,
+            currency,
+        }
+    }
+
+    /// A listing whose market has not opened since the reference.
+    pub fn closed(currency: Currency) -> Self {
+        PriceSignal {
+            status: SignalStatus::Closed,
+            price_return: 0.0,
             currency,
         }
     }

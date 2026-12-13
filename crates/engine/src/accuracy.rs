@@ -5,8 +5,8 @@
 //!
 //! * the **tracking error** (exponentially weighted RMSE of the errors)
 //!   feeds the confidence score and gives today's estimate an expected
-//!   error band, widened or narrowed by how today's confidence compares with
-//!   the history's;
+//!   error band, widened or narrowed by how today's data score (confidence
+//!   without the tracking factor) compares with the history's;
 //! * the **scale** multiplies the whole estimate. It corrects estimates that
 //!   are systematically too large or small on big days (holdings that have
 //!   changed since the filing, or prices taken at another time than the
@@ -61,7 +61,8 @@ pub struct Tuning {
     pub residual_beta: f64,
     /// Exponentially weighted RMSE of the daily errors.
     pub tracking_error: Option<f64>,
-    /// Mean confidence score of the days behind `tracking_error`.
+    /// Mean data score (confidence without the tracking factor) of the days
+    /// behind `tracking_error`.
     pub mean_confidence: Option<f64>,
     pub stats: Option<AccuracyStats>,
     /// Days with an actual that were left out as outliers.
@@ -112,7 +113,8 @@ impl Tuning {
     }
 
     /// Expected size of today's error: the tracking error scaled by how
-    /// today's confidence compares with the history's.
+    /// today's data score compares with the history's. Both leave out the
+    /// tracking factor, which the tracking error itself already measures.
     pub fn expected_error(&self, confidence: f64) -> Option<f64> {
         let te = self.tracking_error?;
         let mean = self.mean_confidence.filter(|m| *m > 0.0)?;

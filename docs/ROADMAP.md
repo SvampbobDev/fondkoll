@@ -17,10 +17,9 @@ Follow-ups:
 
 ## 2. Accuracy
 
-* **Don't penalise closed markets — S.** While no market has traded since the valuation instant `R`, every holding
-  is `Stale`, so coverage drops to ~0, confidence goes to Low and the typical error triples (weekends, evenings).
-  A holding whose market hasn't opened since `R` should count as covered (its move so far is known to be 0).
-  `core/src/estimate.rs`, `engine/src/model.rs`, `core/src/confidence.rs`.
+* **Tracking factor relative to volatility — S.** The tracking factor uses the absolute tracking error, so a
+  volatile fund (Robur Technology, β 1.79) stays Low even when its estimates track the NAV closely (correlation
+  0.99). Measuring the error relative to the fund's daily volatility would judge funds on equal terms.
 * **Longer tuning history — S.** Finals are replayed for only `REPLAY_DAYS` = 28 days, so about 18 days with a
   NAV, which makes `scale`, `residual_beta` and the tracking error noisy. Replay 60–90 days, falling back to hourly
   bars where 15-minute bars run out. `engine/src/engine.rs` (`record_finals`, `fetch_bars`).
