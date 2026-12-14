@@ -56,6 +56,11 @@ fn max_age(interval: Interval) -> Option<TimeDelta> {
     }
 }
 
+/// Calendar days covered by spark's named range `60d`, which counts
+/// trading days: intraday bars that way reach back about 12 weeks, further
+/// than a request with a start time (about 60 calendar days) is served.
+pub const INTRADAY_RANGE_DAYS: u32 = 84;
+
 /// The longest range Yahoo accepts in one request.
 fn max_span(interval: Interval) -> Option<TimeDelta> {
     match interval {
@@ -204,10 +209,16 @@ impl YahooSource {
     }
 
     /// Spark requests in batches of [`SPARK_BATCH`]; one result per known symbol.
+    ///
+    /// Yahoo refuses a whole batch (422) when one symbol has no data at the
+    /// interval for the range, e.g. a recent listing asked for 60 days of
+    /// 15-minute bars. Such a batch is split in halves and retried, so only
+    /// the symbols refused on their own are left out.
     async fn spark(&self, symbols: &[Symbol], range: &str, interval: Interval) -> Result<Vec<(Symbol, ChartResult)>> {
         let url = format!("{}/v7/finance/spark", self.base_url);
         let mut out = Vec::with_capacity(symbols.len());
-        for chunk in symbols.chunks(SPARK_BATCH) {
+        let mut queue: Vec<&[Symbol]> = symbols.chunks(SPARK_BATCH).rev().collect();
+        while let Some(chunk) = queue.pop() {
             let list = chunk.iter().map(Symbol::as_str).collect::<Vec<_>>().join(",");
             let sent = send_with_retry(
                 || {
@@ -227,6 +238,16 @@ impl YahooSource {
                 // empty result.
                 Err(DataError::Status { status: 404, .. }) => {
                     tracing::debug!(symbols = %list, "no known symbols in batch");
+                    continue;
+                }
+                Err(DataError::Status { status: 422, .. }) if chunk.len() > 1 => {
+                    let (a, b) = chunk.split_at(chunk.len() / 2);
+                    queue.push(b);
+                    queue.push(a);
+                    continue;
+                }
+                Err(DataError::Status { status: 422, .. }) => {
+                    tracing::debug!(symbol = %list, %range, ?interval, "no data at this interval for the range");
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -326,17 +347,25 @@ impl QuoteSource for YahooSource {
     }
 
     /// One spark request per 20 symbols. 1-minute bars are not offered for
-    /// batches; finer requests are served as 5-minute bars.
+    /// batches; finer requests are served as 5-minute bars. Intraday bars
+    /// for up to [`INTRADAY_RANGE_DAYS`] use the `60d` range, which may start
+    /// a few days later than asked.
     async fn recent(&self, symbols: &[Symbol], days: u32, interval: Interval) -> Result<Vec<PriceHistory>> {
-        let range = match days {
-            0..=1 => "1d",
-            2..=5 => "5d",
-            6..=31 => "1mo",
-            32..=93 => "3mo",
-            _ => "1y",
+        let interval = interval.max(Interval::M5);
+        let (range, interval) = match days {
+            0..=1 => ("1d", interval),
+            2..=5 => ("5d", interval),
+            6..=31 => ("1mo", interval),
+            32..=INTRADAY_RANGE_DAYS if interval < Interval::H1 => ("60d", interval),
+            32..=93 => ("3mo", interval),
+            _ => ("1y", interval),
         };
         let start = Utc::now() - TimeDelta::days(i64::from(days.max(1)));
-        let interval = usable_interval(interval.max(Interval::M5), start, Utc::now());
+        let interval = if range == "60d" {
+            interval
+        } else {
+            usable_interval(interval, start, Utc::now())
+        };
         Ok(self
             .spark(symbols, range, interval)
             .await?
@@ -507,6 +536,46 @@ mod tests {
             "pence converted to pounds"
         );
         assert!(vod.bars.windows(2).all(|w| w[0].ts < w[1].ts));
+    }
+
+    #[tokio::test]
+    async fn recent_intraday_beyond_two_months_uses_the_trading_day_range() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v7/finance/spark"))
+            .and(query_param("range", "60d"))
+            .and(query_param("interval", "15m"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(fixture("yahoo_spark.json")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let y = source(&server);
+        let out = y.recent(&[Symbol::new("VOD.L")], 80, Interval::M15).await.unwrap();
+        assert_eq!(out[0].interval, Interval::M15);
+    }
+
+    #[tokio::test]
+    async fn refused_batch_is_split_until_the_refused_symbol_is_alone() {
+        let server = MockServer::start().await;
+        for (symbols, status) in [("VOD.L,NEW", 422), ("NEW", 422), ("VOD.L", 200)] {
+            let mut resp = ResponseTemplate::new(status);
+            if status == 200 {
+                resp = resp.set_body_string(fixture("yahoo_spark.json"));
+            }
+            Mock::given(method("GET"))
+                .and(path("/v7/finance/spark"))
+                .and(query_param("symbols", symbols))
+                .respond_with(resp)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let y = source(&server);
+        let out = y
+            .recent(&["VOD.L", "NEW"].map(Symbol::new), 80, Interval::M15)
+            .await
+            .unwrap();
+        assert!(out.iter().any(|h| h.symbol.as_str() == "VOD.L"));
     }
 
     #[tokio::test]

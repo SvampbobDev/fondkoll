@@ -14,9 +14,6 @@ Follow-ups:
 
 ## 2. Accuracy
 
-* **Longer tuning history — S.** Finals are replayed for only `REPLAY_DAYS` = 28 days, so about 18 days with a
-  NAV, which makes `scale`, `residual_beta` and the tracking error noisy. Replay 60–90 days, falling back to hourly
-  bars where 15-minute bars run out. `engine/src/engine/finals.rs` (`record_finals`), `estimates.rs` (`fetch_bars`).
 * **Find the valuation point automatically — M.** Score candidate valuation points (`16:00 <tz>`,
   `close 23:00 <tz>`, the US close) on the replayed history and suggest the best fit in the UI. This automates the
   manual test that showed "close 23:00" fits Robur Technology (R² 0.66) where "16:00" gave R² 0.00.
@@ -62,6 +59,7 @@ Follow-ups:
 
 ## Done
 
+* Tuning history: finals replayed for 90 days (15-minute bars for about 12 weeks, hourly before).
 * Confidence judges the tracking error relative to the fund's daily volatility.
 * History: benchmarks (the fund's proxies and configured Yahoo symbols) from daily closes.
 * History: compare funds in the base currency, converted with daily FX closes.

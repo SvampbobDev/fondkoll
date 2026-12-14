@@ -73,7 +73,7 @@ accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling 
 | `update_references` | Prices at the fund's last valuation instant `R`, stored in `reference_prices`. | `engine::pricing` |
 | `poll_prices` | Latest quotes and FX for symbols whose market is open (Yahoo spark, batched). | `QuoteSource::latest` |
 | `backfill` | Fills gaps in today's intraday series from bars, flagged `backfilled`. | `Engine::fetch_bars` |
-| `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from 15-minute bars (`REPLAY_DAYS`). Replays also store the day's curve (an estimate per 15-minute bar end) as backfilled intraday points; days already attempted are tracked in `meta` (`curve_checked:<ISIN>`). | `estimates_final`, `estimates_intraday` |
+| `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from bars (`REPLAY_DAYS` = 90): 15-minute bars as far back as Yahoo's `60d` spark range reaches (about 12 weeks, `INTRADAY_RANGE_DAYS`), hourly bars for older days. Replays also store the day's curve (an estimate per bar end) as backfilled intraday points; days already attempted are tracked in `meta` (`curve_checked:<ISIN>`). | `estimates_final`, `estimates_intraday` |
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |

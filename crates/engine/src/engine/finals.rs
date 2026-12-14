@@ -5,8 +5,9 @@ use super::*;
 impl Engine {
     /// Record the final estimate of each past valuation day that has none:
     /// the last intraday point just before the valuation instant, or, when
-    /// Fondkoll was not running then, an estimate replayed from 15-minute
-    /// bars with today's holdings.
+    /// Fondkoll was not running then, an estimate replayed from bars with
+    /// today's holdings: 15-minute bars where Yahoo has them (about 12
+    /// weeks), hourly bars before that.
     pub(super) async fn record_finals(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
         let today = now.date_naive();
         let since = today - TimeDelta::days(REPLAY_DAYS);
@@ -126,12 +127,30 @@ impl Engine {
             )),
             publish,
         );
-        let bars = match self.fetch_bars(&list, REPLAY_DAYS as u32 + 3, Interval::M15).await {
+        let fine = match self.fetch_bars(&list, INTRADAY_RANGE_DAYS, Interval::M15).await {
             Ok(b) => b,
             Err(e) => {
                 self.error(format!("replaying past estimates: {e}"));
                 return;
             }
+        };
+        // Days before the 15-minute bars start are replayed from hourly bars.
+        let fine_from: HashMap<usize, Option<DateTime<Utc>>> = jobs
+            .iter()
+            .map(|(i, _)| (*i, fine_start(&fine, &Self::own_symbols(&self.funds[*i]))))
+            .collect();
+        let needs_coarse = jobs
+            .iter()
+            .any(|(i, days)| days.iter().any(|d| fine_from[i].is_none_or(|s| d.prev < s)));
+        let coarse = if needs_coarse {
+            self.fetch_bars(&list, REPLAY_DAYS as u32 + 3, Interval::H1)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!("hourly bars for replay: {e}");
+                    HashMap::new()
+                })
+        } else {
+            HashMap::new()
         };
         for (i, days) in jobs {
             let f = &self.funds[i];
@@ -147,7 +166,12 @@ impl Engine {
                 needs_final,
             } in days
             {
-                let before = HistoricalPrices::new(&bars, prev, &currencies);
+                let (bars, interval) = if fine_from[&i].is_some_and(|s| prev >= s) {
+                    (&fine, Interval::M15)
+                } else {
+                    (&coarse, Interval::H1)
+                };
+                let before = HistoricalPrices::new(bars, prev, &currencies);
                 let reference = ReferenceData {
                     prices: wanted
                         .iter()
@@ -168,21 +192,21 @@ impl Engine {
                     proxies: &self.tables.proxies,
                     calendar: &*self.sources.calendar,
                 };
-                // The day's curve: an estimate at each 15-minute bar end of
-                // the fund's own listings.
-                let mut times: BTreeSet<DateTime<Utc>> = bar_ends(&bars, &own, Interval::M15)
+                // The day's curve: an estimate at each bar end of the fund's
+                // own listings.
+                let mut times: BTreeSet<DateTime<Utc>> = bar_ends(bars, &own, interval)
                     .filter(|t| *t > prev && *t < at)
                     .collect();
                 times.insert(at);
                 for t in times {
-                    if let Ok(Some(view)) = ctx.estimate(&HistoricalPrices::new(&bars, t, &currencies), t) {
+                    if let Ok(Some(view)) = ctx.estimate(&HistoricalPrices::new(bars, t, &currencies), t) {
                         curve.push(model::point(&view, t, true));
                     }
                 }
                 if !needs_final {
                     continue;
                 }
-                match ctx.estimate(&HistoricalPrices::new(&bars, at, &currencies), at) {
+                match ctx.estimate(&HistoricalPrices::new(bars, at, &currencies), at) {
                     Ok(Some(view)) => {
                         let p = model::point(&view, at, true);
                         finals.push(FinalEstimate {
@@ -313,4 +337,18 @@ impl Engine {
             f.finals = finals;
         }
     }
+}
+
+/// When the 15-minute bars of a fund's own listings start: the median of
+/// their first bars, so one recent listing does not push it later. `None`
+/// when none of them has 15-minute bars.
+fn fine_start(bars: &HashMap<Symbol, PriceHistory>, own: &[Symbol]) -> Option<DateTime<Utc>> {
+    let mut firsts: Vec<DateTime<Utc>> = own
+        .iter()
+        .filter_map(|s| bars.get(s))
+        .filter(|h| h.interval == Interval::M15)
+        .filter_map(|h| h.bars.first().map(|b| b.ts))
+        .collect();
+    firsts.sort_unstable();
+    firsts.get(firsts.len() / 2).copied()
 }

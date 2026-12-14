@@ -402,7 +402,7 @@ fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
     let mut notes = Vec::new();
     if replayed > 0 {
         notes.push(format!(
-            "{replayed} of {} days replayed from 15-minute bars with today's holdings",
+            "{replayed} of {} days replayed from 15-minute or hourly bars with today's holdings",
             a.days.len()
         ));
     }

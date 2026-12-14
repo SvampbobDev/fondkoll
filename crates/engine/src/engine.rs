@@ -12,7 +12,7 @@
 //!    the last stored point from historical bars (flagged as backfilled),
 //! 7. records the final estimate of each past valuation day (the last
 //!    intraday point at the valuation instant, or replayed from 15-minute
-//!    bars when Fondkoll was not running), matches it with the published NAV
+//!    or hourly bars when Fondkoll was not running), matches it with the published NAV
 //!    return and re-tunes the fund from that history,
 //! 8. computes estimates, stores an intraday point and publishes a snapshot.
 //!
@@ -37,7 +37,7 @@ use fondkoll_data::holdings::{
 use fondkoll_data::http::{BROWSER_USER_AGENT, client};
 use fondkoll_data::nav::{AvanzaNavSource, EodhdNavSource, ManualNavSource, YahooNavSource};
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
-use fondkoll_data::yahoo::fx_symbol;
+use fondkoll_data::yahoo::{INTRADAY_RANGE_DAYS, fx_symbol};
 use fondkoll_data::{
     AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, Interval, MarketCalendar, NavChain,
     PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar, YahooSource,
@@ -86,7 +86,7 @@ const MAX_ERRORS: usize = 8;
 /// Holdings source ids the engine handles itself rather than the chain.
 const ENGINE_HOLDINGS: &[&str] = &["proxy"];
 /// Past valuation days given a final estimate (replayed if not recorded).
-const REPLAY_DAYS: i64 = 28;
+const REPLAY_DAYS: i64 = 90;
 /// A stored intraday point this close before the valuation instant is that
 /// day's final estimate.
 const FINAL_TOLERANCE: TimeDelta = TimeDelta::minutes(15);
