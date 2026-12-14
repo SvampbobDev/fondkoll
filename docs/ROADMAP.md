@@ -31,8 +31,6 @@ Follow-ups:
 
 ## 4. Usability
 
-* **Remember window state — S.** Window size, position and the selected fund are not kept between runs
-  (eframe's `persistence` feature is off).
 * **Source health — S.** A panel listing each source's last success/failure and rate-limit state. The chains already
   return per-source attempts (`ChainResult::attempts`), but the engine only uses them for the problem text when no
   source has the fund.
@@ -53,6 +51,7 @@ Follow-ups:
 
 ## Done
 
+* Remember window state: size, position, selected fund and tab (`<data_dir>/window.ron`).
 * Export: CSV of NAV history, intraday estimates and finals (History tab button, `--export`).
 * Holdings table: a Holdings tab with every holding, its signal and move, filtered and sortable.
 * Alerts: desktop notifications for large estimates and NAVs that differ from the estimate.

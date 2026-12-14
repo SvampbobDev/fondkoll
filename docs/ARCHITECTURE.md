@@ -115,6 +115,9 @@ SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `reso
 (JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`, `meta`
 (key/value facts the engine remembers between runs).
 
+The window keeps its size, position, selected fund and tab in `<data_dir>/window.ron` (eframe `persistence`,
+`FondkollApp::save` and `UiState` in `app/src/ui.rs`; egui's own memory, such as open sections, is kept there too).
+
 Schema changes: **append** a new SQL string to `MIGRATIONS`; never edit an existing one. `schema_version` is the
 number of migrations applied. Add the column to the matching struct (`IntradayPoint`, `FinalEstimate`) and to the
 `put_*`/read functions.

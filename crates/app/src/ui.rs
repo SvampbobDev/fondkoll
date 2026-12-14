@@ -21,12 +21,16 @@ pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 90);
 pub(crate) const MUTED: Color32 = Color32::from_gray(150);
 pub(crate) const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
 
+/// Window size and position and the UI state, kept in the data folder.
+const WINDOW_STATE_FILE: &str = "window.ron";
+
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Fondkoll")
             .with_inner_size([1200.0, 820.0])
             .with_min_inner_size([760.0, 480.0]),
+        persistence_path: Some(cfg.data_dir().join(WINDOW_STATE_FILE)),
         ..Default::default()
     };
     eframe::run_native(
@@ -36,6 +40,10 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             let ctx = cc.egui_ctx.clone();
             let updater = start_updater(&cfg, &cc.egui_ctx);
+            let kept: UiState = cc
+                .storage
+                .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
+                .unwrap_or_default();
             let engine = fondkoll_engine::start(
                 cfg,
                 Some(note),
@@ -45,8 +53,8 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
             Ok(Box::new(FondkollApp {
                 engine,
                 updater,
-                selected: None,
-                tab: DetailTab::Today,
+                selected: kept.selected,
+                tab: kept.tab,
                 settings: Settings::default(),
                 history: HistoryView::default(),
                 holdings: HoldingsTable::default(),
@@ -85,9 +93,19 @@ fn start_updater(cfg: &Config, ctx: &egui::Context) -> Updater {
     Updater::start(&cfg.update, current, exe, Arc::new(move || ctx.request_repaint()))
 }
 
+/// What the window keeps between runs besides its size and position (eframe
+/// stores both in `WINDOW_STATE_FILE`).
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct UiState {
+    selected: Option<Isin>,
+    tab: DetailTab,
+}
+
 /// Sections of the fund detail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 enum DetailTab {
+    #[default]
     Today,
     Holdings,
     History,
@@ -105,6 +123,14 @@ struct FondkollApp {
 }
 
 impl eframe::App for FondkollApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let state = UiState {
+            selected: self.selected,
+            tab: self.tab,
+        };
+        eframe::set_value(storage, eframe::APP_KEY, &state);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let snap = self.engine.snapshot();
         // Relative times ("updated 30 s ago") stay current without engine events.
