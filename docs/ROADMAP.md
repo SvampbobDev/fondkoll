@@ -27,12 +27,11 @@ Follow-ups:
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
   and a portfolio total. New `[[fund]] units` setting, a column in the overview and a total row.
 * **Fix mappings from the UI — M.** From the Holdings tab, set a ticker override or alternative listing for a
-  holding, written into `fondkoll.toml` through `ConfigDocument`. Today this needs a manual file edit.
+  holding, written into `fondkoll.toml` through `ConfigDocument::set_mapping`. Today it takes a trip to Settings →
+  Mappings (global) or the file (per fund).
 
 ## 4. Usability
 
-* **Settings for proxies and ADRs — S.** Country proxies, alternative listings and ticker overrides are only
-  editable in the file; add them to the settings window.
 * **Fund ordering — S.** Reorder funds in the overview (drag or up/down in settings), sort by column.
 
 ## 5. Data sources
@@ -48,6 +47,7 @@ Follow-ups:
 
 ## Done
 
+* Settings for proxies and ADRs: a Mappings tab for country proxies, alternative listings and ticker overrides.
 * Source health: a Sources window with each source's calls, failures, last answer and rate limits.
 * Remember window state: size, position, selected fund and tab (`<data_dir>/window.ron`).
 * Export: CSV of NAV history, intraday estimates and finals (History tab button, `--export`).

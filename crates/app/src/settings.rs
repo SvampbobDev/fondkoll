@@ -39,7 +39,45 @@ enum Tab {
     Funds,
     General,
     Sources,
+    Mappings,
     Keys,
+}
+
+/// The mapping tables in the Mappings tab, in order: config key, title,
+/// what the key is, what the value is, and what the table does.
+const MAPPINGS: [(&str, &str, &str, &str, &str); 3] = [
+    (
+        "country_proxies",
+        "Country proxies",
+        "country code (SE) or default",
+        "symbols, tried in order: ^OMX, EWD",
+        "Move holdings whose market is closed, and the part of a fund that is not priced holding by holding. \
+         A country set here replaces the bundled proxies for it (config/proxies.toml).",
+    ),
+    (
+        "alt_listings",
+        "Alternative listings",
+        "share ISIN",
+        "ADR or other listing, e.g. TM",
+        "Priced while the home market is closed, converted to the share's currency. \
+         Added to the bundled table (config/alt_listings.toml); an ISIN set here replaces its entry.",
+    ),
+    (
+        "ticker_overrides",
+        "Ticker overrides",
+        "ISIN, CUSIP, SEDOL or FIGI",
+        "Yahoo symbol, e.g. 2330.TW",
+        "The symbol to price a holding with when the automatic lookup picks the wrong one, for all funds. \
+         A fund can have its own overrides in the file ([fund.ticker_overrides]).",
+    ),
+];
+
+/// One row of a mapping table as edited: the value is a comma-separated
+/// list for country proxies.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Mapping {
+    key: String,
+    value: String,
 }
 
 /// A fund being added or edited.
@@ -114,6 +152,8 @@ struct Draft {
     holdings_order: String,
     nav_order: String,
     credentials: Vec<(CredentialKey, CredentialEntry)>,
+    /// Rows of each table in `MAPPINGS`, in the same order.
+    mappings: [Vec<Mapping>; 3],
     /// Funds with the ISIN they had in the file (`None` for new ones).
     funds: Vec<(FundEntry, Option<String>)>,
     removed: Vec<String>,
@@ -145,6 +185,17 @@ impl Draft {
             holdings_order: join(&cfg.defaults.holdings),
             nav_order: join(&cfg.defaults.nav),
             credentials: CredentialKey::ALL.iter().map(|k| (*k, doc.credential(*k))).collect(),
+            mappings: [
+                cfg.country_proxies
+                    .iter()
+                    .map(|(k, v)| Mapping {
+                        key: k.clone(),
+                        value: v.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),
+                    })
+                    .collect(),
+                rows(&cfg.alt_listings),
+                rows(&cfg.ticker_overrides),
+            ],
             funds: cfg
                 .funds
                 .iter()
@@ -195,6 +246,13 @@ impl Draft {
         for ((k, c), (_, before)) in self.credentials.iter().zip(&was.credentials) {
             if c != before {
                 doc.set_credential(*k, c);
+            }
+        }
+        for (i, (table, title, ..)) in MAPPINGS.iter().enumerate() {
+            let list = *table == "country_proxies";
+            let now = mapping_entries(&self.mappings[i], list).map_err(|e| format!("{title}: {e}"))?;
+            if now != mapping_entries(&was.mappings[i], list).unwrap_or_default() {
+                doc.set_mapping(table, &now);
             }
         }
         for isin in &self.removed {
@@ -277,6 +335,7 @@ impl Settings {
                 (Tab::Funds, "Funds"),
                 (Tab::General, "General"),
                 (Tab::Sources, "Sources"),
+                (Tab::Mappings, "Mappings"),
                 (Tab::Keys, "API keys"),
             ] {
                 ui.selectable_value(tab, t, label);
@@ -298,6 +357,7 @@ impl Settings {
                 ),
                 Tab::General => general_tab(ui, draft),
                 Tab::Sources => sources_tab(ui, draft),
+                Tab::Mappings => mappings_tab(ui, draft),
                 Tab::Keys => keys_tab(ui, draft, &mut self.show_secrets),
             });
         ui.separator();
@@ -800,6 +860,85 @@ fn reveal(path: &std::path::Path) {
     }
 }
 
+fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
+    for (i, (table, title, key_hint, value_hint, help)) in MAPPINGS.iter().enumerate() {
+        ui.label(RichText::new(*title).strong());
+        ui.label(RichText::new(*help).small().color(MUTED));
+        ui.add_space(4.0);
+        let rows = &mut d.mappings[i];
+        let mut remove = None;
+        egui::Grid::new(*table).spacing([8.0, 4.0]).show(ui, |ui| {
+            for (r, row) in rows.iter_mut().enumerate() {
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.key)
+                        .hint_text(*key_hint)
+                        .desired_width(190.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.value)
+                        .hint_text(*value_hint)
+                        .desired_width(260.0),
+                );
+                if ui.small_button("✕").on_hover_text("Remove").clicked() {
+                    remove = Some(r);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(r) = remove {
+            rows.remove(r);
+        }
+        if ui.button("Add").clicked() {
+            rows.push(Mapping::default());
+        }
+        ui.add_space(12.0);
+    }
+    ui.label(
+        RichText::new(
+            "Saving restarts the updates with the new tables; overrides take precedence over stored lookups.",
+        )
+        .small()
+        .color(MUTED),
+    );
+}
+
+fn rows(map: &std::collections::BTreeMap<String, fondkoll_core::Symbol>) -> Vec<Mapping> {
+    map.iter()
+        .map(|(k, v)| Mapping {
+            key: k.clone(),
+            value: v.to_string(),
+        })
+        .collect()
+}
+
+/// The rows as config entries: keys in upper case (`default` stays as is),
+/// symbols split on commas, blank rows dropped.
+/// `list`: several symbols are allowed (country proxies).
+fn mapping_entries(rows: &[Mapping], list: bool) -> Result<Vec<(String, Vec<String>)>, String> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for row in rows {
+        let key = row.key.trim();
+        let symbols = split(&row.value);
+        match (key.is_empty(), symbols.is_empty()) {
+            (true, true) => continue,
+            (true, false) => return Err(format!("{} has no key", row.value.trim())),
+            (false, true) => return Err(format!("{key} has no symbol")),
+            (false, false) if !list && symbols.len() > 1 => return Err(format!("{key} can have only one symbol")),
+            (false, false) => {}
+        }
+        let key = if key.eq_ignore_ascii_case("default") {
+            "default".to_owned()
+        } else {
+            key.to_uppercase()
+        };
+        if out.iter().any(|(k, _)| *k == key) {
+            return Err(format!("{key} is listed twice"));
+        }
+        out.push((key, symbols));
+    }
+    Ok(out)
+}
+
 fn join(items: &[String]) -> String {
     items.join(", ")
 }
@@ -815,6 +954,26 @@ fn split(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapping_rows_become_entries() {
+        let row = |k: &str, v: &str| Mapping {
+            key: k.into(),
+            value: v.into(),
+        };
+        let rows = [row(" se ", "^OMX, EWD"), row("", ""), row("Default", "ACWI")];
+        let entries = mapping_entries(&rows, true).unwrap();
+        assert_eq!(
+            entries,
+            [
+                ("SE".to_owned(), vec!["^OMX".to_owned(), "EWD".to_owned()]),
+                ("default".to_owned(), vec!["ACWI".to_owned()])
+            ]
+        );
+        assert!(mapping_entries(&[row("jp3633400001", "TM, 7203.T")], false).is_err());
+        assert!(mapping_entries(&[row("SE", "")], true).is_err());
+        assert!(mapping_entries(&[row("SE", "A"), row("se", "B")], true).is_err());
+    }
 
     #[test]
     fn editor_parses_lists_and_keys() {

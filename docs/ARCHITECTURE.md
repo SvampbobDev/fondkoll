@@ -173,7 +173,8 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 * `data/src/export.rs`: CSV export of every fund's NAVs, intraday estimates and finals (`navs.csv`, `intraday.csv`,
   `finals.csv`; returns as fractions, UTC times). Used by `--export` and the History tab's "Export CSV…" button
   (a new folder under Downloads).
-* `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
+* `app/src/settings.rs`: the Settings window (Funds, General, Sources, Mappings, API keys; Mappings edits
+  `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
 * `app/src/sources.rs`: the Sources window (status bar button): per source and role, calls, failures, last answer

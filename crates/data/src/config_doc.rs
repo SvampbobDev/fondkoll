@@ -245,6 +245,29 @@ impl ConfigDocument {
         }
     }
 
+    /// Replace the entries of a top-level mapping table: `country_proxies`
+    /// (several symbols per key), `alt_listings` or `ticker_overrides` (one
+    /// symbol each). The table and the comments around it stay; with no
+    /// entries and no table, nothing is added.
+    pub fn set_mapping(&mut self, table: &str, entries: &[(String, Vec<String>)]) {
+        if entries.is_empty() && !self.doc.contains_key(table) {
+            return;
+        }
+        let list = table == "country_proxies";
+        let t = self.table_mut(table);
+        let keys: Vec<String> = t.iter().map(|(k, _)| k.to_owned()).collect();
+        for k in keys {
+            t.remove(&k);
+        }
+        for (k, symbols) in entries {
+            t[k.as_str()] = if list {
+                value(array(symbols))
+            } else {
+                value(symbols.first().map_or("", String::as_str))
+            };
+        }
+    }
+
     /// Set `data_dir`, `holdings_dir` or `navs_dir`; empty removes it.
     pub fn set_dir(&mut self, key: &str, dir: &str) {
         let dir = dir.trim();
@@ -438,6 +461,36 @@ valuation_point = "close 23:00 Europe/Stockholm"
         d.set_alerts(None, Some(1.5));
         let cfg = d.config().unwrap();
         assert_eq!((cfg.alerts.estimate_move, cfg.alerts.nav_difference), (None, Some(1.5)));
+    }
+
+    #[test]
+    fn mappings_replace_entries_and_keep_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(
+            &path,
+            "# Proxies per country.\n[country_proxies]\nSE = [\"^OMX\"]\n\n# ADRs.\n[alt_listings]\n# \"JP3633400001\" = \"TM\"\n",
+        )
+        .unwrap();
+        let mut d = ConfigDocument::open(&path).unwrap();
+        let entry = |k: &str, v: &[&str]| (k.to_owned(), v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        d.set_mapping(
+            "country_proxies",
+            &[entry("JP", &["NIY=F", "EWJ"]), entry("default", &["ACWI"])],
+        );
+        d.set_mapping("alt_listings", &[entry("JP3633400001", &["TM"])]);
+        d.set_mapping("ticker_overrides", &[]);
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.country_proxies.len(), 2);
+        assert!(!cfg.country_proxies.contains_key("SE"));
+        assert_eq!(cfg.country_proxies["JP"].len(), 2);
+        assert_eq!(cfg.alt_listings["JP3633400001"].as_str(), "TM");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# Proxies per country.") && text.contains("# ADRs."),
+            "{text}"
+        );
+        assert!(!text.contains("ticker_overrides"), "{text}");
     }
 
     #[test]
