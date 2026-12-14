@@ -3,6 +3,26 @@
 use super::*;
 
 impl Engine {
+    /// Once a day, thin intraday estimates older than `INTRADAY_FULL_DAYS` to
+    /// one point per `INTRADAY_THIN_SLOT`, so the database stops growing with
+    /// every update. Curves and finals need no more than that.
+    pub(super) fn thin_intraday(&mut self, now: DateTime<Utc>) {
+        let today = now.date_naive();
+        if self.thinned_on == Some(today) {
+            return;
+        }
+        self.thinned_on = Some(today);
+        let before = now - TimeDelta::days(INTRADAY_FULL_DAYS);
+        match self.sources.store.thin_intraday(before, INTRADAY_THIN_SLOT) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(
+                deleted = n,
+                "thinned intraday estimates older than {INTRADAY_FULL_DAYS} days"
+            ),
+            Err(e) => tracing::warn!("database: {e}"),
+        }
+    }
+
     /// Record the final estimate of each past valuation day that has none:
     /// the last intraday point just before the valuation instant, or, when
     /// Fondkoll was not running then, an estimate replayed from bars with

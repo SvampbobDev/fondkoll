@@ -115,6 +115,10 @@ SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `reso
 (JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`, `meta`
 (key/value facts the engine remembers between runs).
 
+Retention: `reference_prices` are pruned after `REFERENCE_RETENTION`; once a day `Engine::thin_intraday` keeps one
+`estimates_intraday` point per fund and 15 minutes (the last in each slot) for points older than `INTRADAY_FULL_DAYS`
+(30), which leaves curves, finals and replays unchanged.
+
 **Source health** (`engine/src/health.rs`): every source in `Sources` is wrapped in `Watched`, which records each
 call's outcome in the shared `HealthLog` (not found and not covered count as answers; `DataError::RateLimited` is
 flagged). The snapshot copies it into `EngineStatus::sources`. Error texts are safe to show: `DataError` redacts

@@ -42,11 +42,11 @@ Nothing open; see Done.
 
 ## 6. Maintenance
 
-* **Database retention — S.** `estimates_intraday` grows without limit; thin out old intraday points (e.g. keep
-  15-minute resolution after 30 days).
+Nothing open; see Done.
 
 ## Done
 
+* Database retention: intraday estimates older than 30 days are thinned to one per 15 minutes.
 * Fund ordering: move funds up/down in Settings → Funds; sort the overview by clicking a column.
 * Settings for proxies and ADRs: a Mappings tab for country proxies, alternative listings and ticker overrides.
 * Source health: a Sources window with each source's calls, failures, last answer and rate limits.

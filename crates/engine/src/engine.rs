@@ -103,6 +103,10 @@ const FINAL_TOLERANCE: TimeDelta = TimeDelta::minutes(15);
 const ACCURACY_DAYS: i64 = 180;
 /// NAV history fetched once per fund for the history view.
 const HISTORY_YEARS: i64 = 10;
+/// Intraday estimates are kept at full resolution this long, then thinned
+/// to one point per `INTRADAY_THIN_SLOT`.
+const INTRADAY_FULL_DAYS: i64 = 30;
+const INTRADAY_THIN_SLOT: TimeDelta = TimeDelta::minutes(15);
 /// A replayed day with fewer stored intraday points gets its curve replayed.
 const MIN_CURVE_POINTS: usize = 4;
 
@@ -229,6 +233,8 @@ pub struct Engine {
     /// FX at the fixing instants of funds that convert at one.
     fx_fixes: HashMap<DateTime<Utc>, FxSnapshot>,
     fx_fixes_tried: Option<DateTime<Utc>>,
+    /// Day old intraday points were last thinned.
+    thinned_on: Option<NaiveDate>,
     /// Symbols whose daily closes were brought up to date, and on which day.
     daily_checked: HashMap<Symbol, NaiveDate>,
     status: EngineStatus,
@@ -266,6 +272,7 @@ impl Engine {
             alert_sink: None,
             fx_fixes: HashMap::new(),
             fx_fixes_tried: None,
+            thinned_on: None,
             daily_checked: HashMap::new(),
             status: EngineStatus::default(),
         }
@@ -304,6 +311,7 @@ impl Engine {
         self.poll_prices(now, publish).await;
         self.backfill(now, publish).await;
         self.record_finals(now, publish).await;
+        self.thin_intraday(now);
         self.update_accuracy(now);
         self.compute_estimates(now);
         self.check_alerts(now);

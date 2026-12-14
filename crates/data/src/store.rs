@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use fondkoll_core::{Currency, HoldingsSnapshot, Isin, NavPoint, SecurityId, Symbol};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -558,6 +558,23 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Thin the intraday estimates before `before` to one point per fund and
+    /// `bucket` (the last one in it, so the value at the end of each slot, and
+    /// before each valuation instant, stays). Returns how many were deleted.
+    pub fn thin_intraday(&self, before: DateTime<Utc>, bucket: TimeDelta) -> Result<usize> {
+        let b = bucket.num_seconds().max(1);
+        Ok(self.conn().execute(
+            "DELETE FROM estimates_intraday AS e
+             WHERE e.ts < ?1
+               AND EXISTS (SELECT 1 FROM estimates_intraday AS later
+                           WHERE later.fund_isin = e.fund_isin
+                             AND later.ts > e.ts
+                             AND later.ts < (e.ts / ?2 + 1) * ?2
+                             AND later.ts < ?1)",
+            params![ts(before), b],
+        )?)
+    }
+
     /// Number of intraday points in a range.
     pub fn intraday_count(&self, fund: &Isin, range: TimeRange) -> Result<usize> {
         Ok(self.conn().query_row(
@@ -946,6 +963,31 @@ mod tests {
             )
             .unwrap();
         assert_eq!(got, vec![p(1, false), p(2, false)]);
+
+        // Thinning to 15 minutes before minute 30: of minutes 0-29 only the
+        // last of each slot (14 and 29) stays; minute 30 on is untouched.
+        // t(300) is on a 15-minute boundary.
+        let at = |i: i64| IntradayPoint {
+            ts: t(300 + i * 60),
+            ..p(i, false)
+        };
+        let many: Vec<IntradayPoint> = (0..40).map(at).collect();
+        s.put_intraday(&isin(), &many).unwrap();
+        let deleted = s.thin_intraday(t(300 + 30 * 60), TimeDelta::minutes(15)).unwrap();
+        // The three points above (minutes -5 to -3 here) share one slot too.
+        assert_eq!(deleted, 30);
+        let all = TimeRange {
+            start: t(0),
+            end: t(100 * 60),
+        };
+        let left: Vec<i64> = s
+            .intraday(&isin(), all)
+            .unwrap()
+            .iter()
+            .map(|x| (x.ts - t(300)).num_minutes())
+            .collect();
+        assert_eq!(left, [-3, 14, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+        assert_eq!(s.thin_intraday(t(300 + 30 * 60), TimeDelta::minutes(15)).unwrap(), 0);
 
         let f = FinalEstimate {
             nav_date: d("2026-12-11"),
