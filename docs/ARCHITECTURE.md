@@ -152,8 +152,11 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 ## UI
 
 * `app/src/ui.rs`: `FondkollApp` — status bar, overview grid, and the fund detail: a header (headline estimate,
-  holdings, last NAV, proxy model) over three tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
-  **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
+  holdings, last NAV, proxy model) over four tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
+  **Holdings**, **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
+* `app/src/holdings.rs`: the Holdings tab — every holding of today's estimate (`EstimateView::holdings`, one
+  `HoldingView` each, largest weight first) with symbol, signal and move; filtered by text and signal, sorted by
+  clicking a column (`rows`). The Today tab's contributors are `EstimateView::top_contributors`.
 * `app/src/history.rs`: the History tab — NAV chart over a range with other funds to compare, trailing returns
   (maths in `core/src/series.rs`: `Period`, `period_return`, `rebase`, `stats`), and past days' intraday curves
   against the published NAV (windows from `AccuracyView::windows`). Funds can be shown in their NAV currency or

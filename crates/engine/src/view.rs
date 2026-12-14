@@ -140,8 +140,8 @@ pub struct EstimateView {
     /// Weight priced live (or known cash).
     pub coverage: f64,
     pub confidence: Confidence,
-    /// Largest contributions by absolute size.
-    pub contributors: Vec<ContributorView>,
+    /// Every holding, largest weight first.
+    pub holdings: Vec<HoldingView>,
     pub by_status: Vec<(SignalStatus, Bucket)>,
     pub by_region: Vec<(Region, Bucket)>,
     pub by_currency: Vec<(Option<Currency>, Bucket)>,
@@ -167,10 +167,26 @@ pub struct ResidualView {
     pub quality: f64,
 }
 
+impl EstimateView {
+    /// The `n` holdings with the largest absolute contribution, largest first.
+    pub fn top_contributors(&self, n: usize) -> Vec<&HoldingView> {
+        let mut v: Vec<&HoldingView> = self.holdings.iter().collect();
+        v.sort_by(|a, b| b.contribution.abs().total_cmp(&a.contribution.abs()));
+        v.truncate(n);
+        v
+    }
+}
+
+/// One holding in today's estimate.
 #[derive(Debug, Clone)]
-pub struct ContributorView {
+pub struct HoldingView {
     pub name: String,
+    /// ISIN or other identifier from the holdings source.
+    pub id: Option<String>,
+    /// The symbol priced: own listing, alternative listing or proxy.
     pub symbol: Option<String>,
+    pub currency: Option<Currency>,
+    pub country: Option<CountryCode>,
     pub weight: f64,
     pub status: SignalStatus,
     pub price_return: f64,

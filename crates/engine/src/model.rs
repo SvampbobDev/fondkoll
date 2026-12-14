@@ -28,13 +28,12 @@ use fondkoll_data::{CountryProxies, IntradayPoint, MarketCalendar, ResidualPart}
 
 use crate::fund::FundState;
 use crate::pricing::{self, NoSignal, PriceView, ReferenceData, SignalInput};
-use crate::view::{ContributorView, EstimateView, Region, ResidualView};
+use crate::view::{EstimateView, HoldingView, Region, ResidualView};
 
 /// Fit needed before the regression replaces the country model.
 pub const MIN_MODEL_R2: f64 = 0.5;
 /// Quality credited to the country-proxy residual model.
 const COUNTRY_MODEL_QUALITY: f64 = 0.5;
-const TOP_CONTRIBUTORS: usize = 15;
 
 /// What the estimate is computed from.
 pub struct ModelContext<'a> {
@@ -352,11 +351,14 @@ impl ModelContext<'_> {
             missing_fx: !est.missing_fx.is_empty(),
         });
 
-        let contributors = est
-            .top_contributors(TOP_CONTRIBUTORS)
-            .into_iter()
-            .map(|c| ContributorView {
+        let mut rows: Vec<HoldingView> = est
+            .contributions
+            .iter()
+            .map(|c| HoldingView {
                 name: holdings[c.index].name.clone(),
+                id: holdings[c.index].id.as_ref().map(ToString::to_string),
+                currency: holdings[c.index].currency,
+                country: holdings[c.index].country,
                 symbol: chosen[c.index]
                     .as_ref()
                     .map(|(_, s)| s.to_string())
@@ -368,6 +370,7 @@ impl ModelContext<'_> {
                 contribution: c.contribution,
             })
             .collect();
+        rows.sort_by(|a, b| b.weight.total_cmp(&a.weight));
 
         let mut by_region: BTreeMap<Region, Bucket> = BTreeMap::new();
         let mut by_currency: BTreeMap<Option<Currency>, Bucket> = BTreeMap::new();
@@ -392,7 +395,7 @@ impl ModelContext<'_> {
             nav_to_base_fx: est.nav_to_base_fx,
             coverage: est.coverage,
             confidence,
-            contributors,
+            holdings: rows,
             by_status: est.by_status().into_iter().collect(),
             by_region: by_weight(by_region),
             by_currency: by_weight(by_currency),
@@ -653,11 +656,7 @@ mod tests {
         assert_relative_eq!(status_of(&e, SignalStatus::Live), 0.4);
         assert_relative_eq!(status_of(&e, SignalStatus::AltListing), 0.3);
         assert_relative_eq!(status_of(&e, SignalStatus::Untracked), 0.1);
-        let tm = e
-            .contributors
-            .iter()
-            .find(|c| c.symbol.as_deref() == Some("TM"))
-            .unwrap();
+        let tm = e.holdings.iter().find(|c| c.symbol.as_deref() == Some("TM")).unwrap();
         assert_eq!(tm.status, SignalStatus::AltListing);
 
         // Residual = unlisted JP share (0.1, EWJ: most recent JP proxy, flat)
@@ -677,7 +676,7 @@ mod tests {
         fx.quote("NIY=F", 50_500.0, Currency::JPY, "2026-12-11T19:58:00Z");
         fx.quote("EWJ", 70.0, Currency::USD, "2026-12-11T14:00:00Z"); // not since R
         let e = fx.estimate();
-        let c = e.contributors.iter().find(|c| c.status == SignalStatus::Proxy).unwrap();
+        let c = e.holdings.iter().find(|c| c.status == SignalStatus::Proxy).unwrap();
         assert_eq!(c.symbol.as_deref(), Some("NIY=F"));
         assert_relative_eq!(c.price_return, 0.01, epsilon = 1e-12);
         assert_relative_eq!(c.weight, 0.3);
@@ -707,11 +706,7 @@ mod tests {
         assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.3);
         assert_relative_eq!(status_of(&e, SignalStatus::Stale), 0.4);
         assert_relative_eq!(e.coverage, 0.3, epsilon = 1e-12);
-        let c = e
-            .contributors
-            .iter()
-            .find(|c| c.status == SignalStatus::Closed)
-            .unwrap();
+        let c = e.holdings.iter().find(|c| c.status == SignalStatus::Closed).unwrap();
         assert_eq!(c.symbol.as_deref(), Some("7203.T"));
         assert_relative_eq!(c.price_return, 0.0);
     }

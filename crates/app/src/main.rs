@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod history;
+mod holdings;
 mod lookup;
 mod settings;
 mod ui;
@@ -262,7 +263,7 @@ fn print_snapshot(snap: &Snapshot) {
                     );
                 }
                 println!("  top contributors:");
-                for c in e.contributors.iter().take(10) {
+                for c in e.top_contributors(10) {
                     println!(
                         "    {:<34} {:>10} w {:>5.2}% price {:>7} fx {:>7} contrib {:>7}",
                         truncate(&c.name, 34),

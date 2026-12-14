@@ -13,6 +13,7 @@ use fondkoll_data::Config;
 use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot, Updater};
 
 use crate::history::HistoryView;
+use crate::holdings::HoldingsTable;
 use crate::settings::Settings;
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
@@ -48,6 +49,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 tab: DetailTab::Today,
                 settings: Settings::default(),
                 history: HistoryView::default(),
+                holdings: HoldingsTable::default(),
             }))
         }),
     )
@@ -87,6 +89,7 @@ fn start_updater(cfg: &Config, ctx: &egui::Context) -> Updater {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DetailTab {
     Today,
+    Holdings,
     History,
     Accuracy,
 }
@@ -98,6 +101,7 @@ struct FondkollApp {
     tab: DetailTab,
     settings: Settings,
     history: HistoryView,
+    holdings: HoldingsTable,
 }
 
 impl eframe::App for FondkollApp {
@@ -146,6 +150,7 @@ impl eframe::App for FondkollApp {
                     ui.horizontal(|ui| {
                         for (t, label) in [
                             (DetailTab::Today, "Today"),
+                            (DetailTab::Holdings, "Holdings"),
                             (DetailTab::History, "History"),
                             (DetailTab::Accuracy, "Accuracy"),
                         ] {
@@ -155,6 +160,7 @@ impl eframe::App for FondkollApp {
                     ui.separator();
                     match self.tab {
                         DetailTab::Today => today(ui, f),
+                        DetailTab::Holdings => self.holdings.show(ui, f),
                         DetailTab::History => {
                             let db = self.engine.config().database_path();
                             self.history.show(ui, &snap, f, db);
@@ -666,7 +672,7 @@ fn contributors(ui: &mut Ui, e: &EstimateView) {
                 ui.label(RichText::new(h).small().color(MUTED));
             }
             ui.end_row();
-            for c in &e.contributors {
+            for c in e.top_contributors(15) {
                 let name = ui.label(truncate(&c.name, 28));
                 if let Some(s) = &c.symbol {
                     name.on_hover_text(s);
@@ -779,7 +785,7 @@ fn confidence_label(ui: &mut Ui, e: &EstimateView) {
         .on_hover_text(format!("Score {:.2}", e.confidence.score));
 }
 
-fn status_text(s: SignalStatus) -> RichText {
+pub(crate) fn status_text(s: SignalStatus) -> RichText {
     let color = match s {
         SignalStatus::Live | SignalStatus::Cash | SignalStatus::Closed => GREEN,
         SignalStatus::AltListing | SignalStatus::Proxy => AMBER,
@@ -825,7 +831,7 @@ fn ago(t: DateTime<Utc>) -> String {
     }
 }
 
-fn truncate(s: &str, n: usize) -> String {
+pub(crate) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_owned()
     } else {

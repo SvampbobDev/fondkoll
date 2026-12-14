@@ -25,7 +25,7 @@ pub use accuracy::Tuning;
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
 pub use updater::{UpdateState, Updater};
 pub use view::{
-    AccuracyView, ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region,
+    AccuracyView, EngineStatus, EstimateView, FundView, HoldingView, HoldingsInfo, ModelInfo, NavInfo, Region,
     ResidualView, Snapshot, ValuationWindow, daily_currency_key,
 };
 
