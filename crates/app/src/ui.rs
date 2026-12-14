@@ -58,6 +58,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 settings: Settings::default(),
                 history: HistoryView::default(),
                 holdings: HoldingsTable::default(),
+                show_sources: false,
             }))
         }),
     )
@@ -120,6 +121,8 @@ struct FondkollApp {
     settings: Settings,
     history: HistoryView,
     holdings: HoldingsTable,
+    /// The Sources window is open.
+    show_sources: bool,
 }
 
 impl eframe::App for FondkollApp {
@@ -206,6 +209,7 @@ impl eframe::App for FondkollApp {
         });
         let ctx = ui.ctx().clone();
         self.settings.show(&ctx, &self.engine);
+        crate::sources::window(&ctx, &snap.status.sources, &mut self.show_sources);
     }
 }
 
@@ -244,6 +248,7 @@ impl FondkollApp {
                 if ui.button("Refresh").on_hover_text("Update now").clicked() {
                     self.engine.refresh();
                 }
+                crate::sources::button(ui, &s.sources, &mut self.show_sources);
                 crate::update::version_label(ui, &self.updater);
                 if let Some(n) = &s.config_note {
                     ui.label(RichText::new(n).small().color(MUTED));
@@ -848,7 +853,7 @@ pub(crate) fn local_ts(secs: f64, fmt: &str) -> String {
         .unwrap_or_default()
 }
 
-fn ago(t: DateTime<Utc>) -> String {
+pub(crate) fn ago(t: DateTime<Utc>) -> String {
     let s = (Utc::now() - t).num_seconds().max(0);
     match s {
         0..=59 => format!("{s} s ago"),

@@ -40,13 +40,15 @@ use fondkoll_data::nav::{AvanzaNavSource, EodhdNavSource, ManualNavSource, Yahoo
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::{INTRADAY_RANGE_DAYS, fx_symbol};
 use fondkoll_data::{
-    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, Interval, MarketCalendar, NavChain,
-    PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar, YahooSource,
+    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, HoldingsSource, Interval,
+    MarketCalendar, NavChain, NavSource, PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar,
+    YahooSource,
 };
 use fondkoll_data::{Quote, avanza::AvanzaClient};
 
 use crate::accuracy::{self, Tuning};
 use crate::fund::{FundState, ProxyModel, RESOLVE_CHUNK, Tables};
+use crate::health::{SharedHealth, SourceRole, Watched};
 use crate::model::{self, FxFix, MIN_MODEL_R2, ModelContext};
 use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
 use crate::view::{
@@ -113,6 +115,8 @@ pub struct Sources {
     pub quotes: Arc<dyn QuoteSource>,
     pub fx: Arc<dyn FxSource>,
     pub calendar: Arc<TomlCalendar>,
+    /// Outcomes of every call to the sources above (except the store).
+    pub health: SharedHealth,
 }
 
 impl std::fmt::Debug for Sources {
@@ -137,41 +141,52 @@ impl Sources {
             None => TomlCalendar::bundled(),
         };
         let creds = cfg.credentials();
+        let health = SharedHealth::default();
+        let nav = |s: Arc<dyn NavSource>| -> Arc<dyn NavSource> { Watched::new(s, SourceRole::Navs, health.clone()) };
+        let held = |s: Arc<dyn HoldingsSource>| -> Arc<dyn HoldingsSource> {
+            Watched::new(s, SourceRole::Holdings, health.clone())
+        };
+        let resolver = |s: Arc<dyn SymbolResolver>| -> Arc<dyn SymbolResolver> {
+            Watched::new(s, SourceRole::Symbols, health.clone())
+        };
         let yahoo = Arc::new(YahooSource::new(http.clone()));
         let avanza = Arc::new(AvanzaClient::new(http.clone()));
         let mut navs = NavChain::new()
-            .with(Arc::new(AvanzaNavSource::new(avanza.clone())))
-            .with(Arc::new(YahooNavSource::new(yahoo.clone())))
-            .with(Arc::new(ManualNavSource::new(cfg.navs_dir())));
+            .with(nav(Arc::new(AvanzaNavSource::new(avanza.clone()))))
+            .with(nav(Arc::new(YahooNavSource::new(yahoo.clone()))))
+            .with(nav(Arc::new(ManualNavSource::new(cfg.navs_dir()))));
         if let Some(key) = creds.eodhd_key {
-            navs = navs.with(Arc::new(EodhdNavSource::new(http.clone(), key)));
+            navs = navs.with(nav(Arc::new(EodhdNavSource::new(http.clone(), key))));
         }
+        let quotes: Arc<dyn QuoteSource> = yahoo.clone();
+        let fx: Arc<dyn FxSource> = yahoo;
         Ok(Sources {
             holdings: HoldingsChain::new()
-                .with(Arc::new(FiSwedenSource::new(
+                .with(held(Arc::new(FiSwedenSource::new(
                     http.clone(),
                     FiSwedenConfig::new(data_dir.join("cache")),
-                )))
-                .with(Arc::new(SecNportSource::new(
+                ))))
+                .with(held(Arc::new(SecNportSource::new(
                     http.clone(),
                     creds.sec_user_agent.map(|s| s.expose().to_owned()),
                     data_dir.join("cache"),
-                )))
-                .with(Arc::new(ISharesSource::new(http.clone())))
-                .with(Arc::new(ManualHoldingsSource::new(cfg.holdings_dir())))
-                .with(Arc::new(AvanzaHoldingsSource::new(avanza))),
+                ))))
+                .with(held(Arc::new(ISharesSource::new(http.clone()))))
+                .with(held(Arc::new(ManualHoldingsSource::new(cfg.holdings_dir()))))
+                .with(held(Arc::new(AvanzaHoldingsSource::new(avanza)))),
             navs,
             resolvers: vec![
-                Arc::new(YahooSearchResolver::new(http.clone())),
-                Arc::new(OpenFigiResolver::new(
+                resolver(Arc::new(YahooSearchResolver::new(http.clone()))),
+                resolver(Arc::new(OpenFigiResolver::new(
                     http,
                     creds.openfigi_key.map(|k| k.expose().to_owned()),
-                )),
+                ))),
             ],
-            quotes: yahoo.clone(),
-            fx: yahoo,
+            quotes: Watched::new(quotes, SourceRole::Prices, health.clone()),
+            fx: Watched::new(fx, SourceRole::Fx, health.clone()),
             calendar: Arc::new(calendar),
             store,
+            health,
         })
     }
 }
@@ -404,7 +419,10 @@ impl Engine {
         Snapshot {
             funds,
             benchmarks: self.cfg.benchmarks.iter().map(ToString::to_string).collect(),
-            status: self.status.clone(),
+            status: EngineStatus {
+                sources: self.sources.health.lock().map(|h| h.list()).unwrap_or_default(),
+                ..self.status.clone()
+            },
         }
     }
 }

@@ -9,6 +9,7 @@
 pub mod accuracy;
 mod engine;
 mod fund;
+pub mod health;
 mod model;
 mod pricing;
 pub mod updater;
@@ -23,6 +24,7 @@ use tokio::sync::{mpsc, watch};
 
 pub use accuracy::Tuning;
 pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
+pub use health::{SourceHealth, SourceRole};
 pub use updater::{UpdateState, Updater};
 pub use view::{
     AccuracyView, EngineStatus, EstimateView, FundView, HoldingView, HoldingsInfo, ModelInfo, NavInfo, Region,

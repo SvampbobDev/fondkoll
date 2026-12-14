@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 fondkoll-core.workspace = true
 fondkoll-data.workspace = true
 chrono.workspace = true

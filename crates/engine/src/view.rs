@@ -30,6 +30,8 @@ pub struct EngineStatus {
     pub errors: Vec<String>,
     /// Where the config was read from, or why none was found.
     pub config_note: Option<String>,
+    /// Each data source's last success and failure.
+    pub sources: Vec<crate::health::SourceHealth>,
 }
 
 #[derive(Debug, Clone)]

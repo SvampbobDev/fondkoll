@@ -31,9 +31,6 @@ Follow-ups:
 
 ## 4. Usability
 
-* **Source health — S.** A panel listing each source's last success/failure and rate-limit state. The chains already
-  return per-source attempts (`ChainResult::attempts`), but the engine only uses them for the problem text when no
-  source has the fund.
 * **Settings for proxies and ADRs — S.** Country proxies, alternative listings and ticker overrides are only
   editable in the file; add them to the settings window.
 * **Fund ordering — S.** Reorder funds in the overview (drag or up/down in settings), sort by column.
@@ -51,6 +48,7 @@ Follow-ups:
 
 ## Done
 
+* Source health: a Sources window with each source's calls, failures, last answer and rate limits.
 * Remember window state: size, position, selected fund and tab (`<data_dir>/window.ron`).
 * Export: CSV of NAV history, intraday estimates and finals (History tab button, `--export`).
 * Holdings table: a Holdings tab with every holding, its signal and move, filtered and sortable.

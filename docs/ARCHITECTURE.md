@@ -115,6 +115,11 @@ SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `reso
 (JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`, `meta`
 (key/value facts the engine remembers between runs).
 
+**Source health** (`engine/src/health.rs`): every source in `Sources` is wrapped in `Watched`, which records each
+call's outcome in the shared `HealthLog` (not found and not covered count as answers; `DataError::RateLimited` is
+flagged). The snapshot copies it into `EngineStatus::sources`. Error texts are safe to show: `DataError` redacts
+credential query parameters (`http::redact_url`).
+
 The window keeps its size, position, selected fund and tab in `<data_dir>/window.ron` (eframe `persistence`,
 `FondkollApp::save` and `UiState` in `app/src/ui.rs`; egui's own memory, such as open sections, is kept there too).
 
@@ -171,12 +176,15 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
+* `app/src/sources.rs`: the Sources window (status bar button): per source and role, calls, failures, last answer
+  and last failure, from `EngineStatus::sources`.
 * `app/src/main.rs`: argument parsing, config loading, logging (`FONDKOLL_LOG`), `--once`, `--export <folder>`.
 
 ## Recipes
 
 **New holdings source.** Add `data/src/holdings/<name>.rs` implementing `HoldingsSource` (return `Ok(None)` when the
-fund isn't covered), export it from `holdings/mod.rs`, register it in `Sources::from_config`, list it in the default
+fund isn't covered), export it from `holdings/mod.rs`, register it in `Sources::from_config` (wrapped in
+`health::Watched` like the others, so the Sources window shows it), list it in the default
 order (`Config` defaults and `config/fondkoll.example.toml`) and in `HOLDINGS_SOURCES` in `app/src/settings.rs`.
 Test against a recorded fixture in `crates/data/tests/fixtures/` with `wiremock`; put a live check behind
 `#[ignore]`.

@@ -1348,6 +1348,7 @@ name = "fondkoll-engine"
 version = "0.1.0"
 dependencies = [
  "approx",
+ "async-trait",
  "chrono",
  "fondkoll-core",
  "fondkoll-data",

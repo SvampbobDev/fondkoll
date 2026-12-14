@@ -10,6 +10,7 @@ mod history;
 mod holdings;
 mod lookup;
 mod settings;
+mod sources;
 mod ui;
 mod update;
 
@@ -311,6 +312,33 @@ fn print_snapshot(snap: &Snapshot) {
         }
         if let Some(p) = &f.problem {
             println!("  problem: {p}");
+        }
+    }
+    if !snap.status.sources.is_empty() {
+        println!(
+            "
+sources:"
+        );
+        for s in &snap.status.sources {
+            let state = if s.is_healthy() {
+                "ok"
+            } else if s.rate_limited {
+                "rate limited"
+            } else {
+                "failing"
+            };
+            print!(
+                "  {:<9} {:<14} {:<12} {:>4} calls {:>3} failed",
+                s.role.label(),
+                s.id,
+                state,
+                s.calls,
+                s.failures
+            );
+            match &s.last_failure {
+                Some((_, why)) => println!("  last failure: {}", truncate(why, 80)),
+                None => println!(),
+            }
         }
     }
     for e in &snap.status.errors {
