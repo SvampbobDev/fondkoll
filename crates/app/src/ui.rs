@@ -239,9 +239,6 @@ impl eframe::App for FondkollApp {
                     if ui.button("Add a fund…").clicked() {
                         self.settings.open(&self.engine);
                     }
-                    if let Some(n) = &snap.status.config_note {
-                        ui.label(RichText::new(n).color(MUTED));
-                    }
                     return;
                 }
                 self.overview(ui, &snap);
@@ -277,14 +274,9 @@ impl eframe::App for FondkollApp {
                             if let Some(c) = valuation_fit(ui, f, message.map(|m| (m.1, m.2.as_str()))) {
                                 self.fit_message =
                                     Some(match self.settings.apply_valuation(&self.engine, &f.isin, &c) {
-                                        Ok(path) => (
-                                            f.isin,
-                                            true,
-                                            format!(
-                                                "Saved to {}. Past days are being replayed with {c}.",
-                                                path.display()
-                                            ),
-                                        ),
+                                        Ok(()) => {
+                                            (f.isin, true, format!("Saved. Past days are being replayed with {c}."))
+                                        }
                                         Err(e) => (f.isin, false, format!("Could not save it: {e}")),
                                     });
                             }
@@ -347,12 +339,6 @@ impl FondkollApp {
                 }
                 crate::sources::button(ui, &s.sources, &mut self.show_sources);
                 crate::update::version_label(ui, &self.updater);
-                if let Some(n) = &s.config_note {
-                    // Truncated to the space left, so a long path never runs
-                    // into the activity text; the whole note shows on hover.
-                    ui.add(egui::Label::new(RichText::new(n).small().color(MUTED)).truncate())
-                        .on_hover_text(n);
-                }
             });
         });
     }

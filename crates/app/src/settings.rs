@@ -304,8 +304,8 @@ impl Settings {
     }
 
     /// Write a valuation point and FX fixing into fund `isin`'s settings
-    /// and restart the engine with them. Returns where it was saved.
-    pub fn apply_valuation(&mut self, engine: &EngineHandle, isin: &Isin, c: &Candidate) -> Result<PathBuf, String> {
+    /// and restart the engine with them.
+    pub fn apply_valuation(&mut self, engine: &EngineHandle, isin: &Isin, c: &Candidate) -> Result<(), String> {
         let path = engine
             .config()
             .path
@@ -326,9 +326,9 @@ impl Settings {
         let cfg = doc.save().map_err(|e| e.to_string())?;
         engine.reload(cfg, Some(format!("Config: {}", path.display())));
         if self.open {
-            self.reload(path.clone());
+            self.reload(path);
         }
-        Ok(path)
+        Ok(())
     }
 
     fn reload(&mut self, path: PathBuf) {

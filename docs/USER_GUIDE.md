@@ -26,8 +26,7 @@ close. Green numbers are up, red are down.
 | **v0.x.y** | The version you are running. Click it to check for updates now. |
 | **Sources** | Opens the Sources window (below). It turns amber with a count, e.g. *Sources (1 failing)*, when a data source has stopped answering. |
 | **Refresh** | Update now instead of waiting. |
-| **Settings** | Funds, data sources and API keys. |
-| Small grey text | The config file in use. Hover to see the whole path. |
+| **Settings** | Funds, data sources and API keys. The config file in use is shown at the bottom of the Settings window. |
 
 ### Problems (bottom)
 
