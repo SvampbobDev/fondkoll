@@ -22,7 +22,7 @@ Follow-ups:
   0.99). Measuring the error relative to the fund's daily volatility would judge funds on equal terms.
 * **Longer tuning history — S.** Finals are replayed for only `REPLAY_DAYS` = 28 days, so about 18 days with a
   NAV, which makes `scale`, `residual_beta` and the tracking error noisy. Replay 60–90 days, falling back to hourly
-  bars where 15-minute bars run out. `engine/src/engine.rs` (`record_finals`, `fetch_bars`).
+  bars where 15-minute bars run out. `engine/src/engine/finals.rs` (`record_finals`), `estimates.rs` (`fetch_bars`).
 * **Find the valuation point automatically — M.** Score candidate valuation points (`16:00 <tz>`,
   `close 23:00 <tz>`, the US close) on the replayed history and suggest the best fit in the UI. This automates the
   manual test that showed "close 23:00" fits Robur Technology (R² 0.66) where "16:00" gave R² 0.00.
@@ -65,5 +65,7 @@ Follow-ups:
 
 * **Database retention — S.** `estimates_intraday` grows without limit; thin out old intraday points (e.g. keep
   15-minute resolution after 30 days).
-* **Split `engine.rs` — S.** At about 1,500 lines it holds every step phase; one module per phase (holdings, navs,
-  references, finals) would make changes easier to find.
+
+## Done
+
+* Split `engine.rs` into one module per phase.

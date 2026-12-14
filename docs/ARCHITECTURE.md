@@ -60,6 +60,9 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 ## One engine step
 
 `Engine::step` (`engine/src/engine.rs`) runs these phases in order. Each phase is cheap when it has nothing to do.
+The phases live in `engine/src/engine/`: `holdings.rs` (holdings, symbols), `navs.rs` (NAVs, regression, long
+history), `prices.rs` (references, live prices), `estimates.rs` (estimates, backfill) and `finals.rs` (finals,
+accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling and the snapshot.
 
 | Phase | What it does | Main helpers |
 |---|---|---|

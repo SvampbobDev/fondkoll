@@ -1,0 +1,261 @@
+//! Official NAVs, the whole-fund proxy regression and the long NAV history.
+
+use super::*;
+
+impl Engine {
+    pub(super) async fn update_navs(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        for i in 0..self.funds.len() {
+            let isin = self.funds[i].spec.isin;
+            if self.funds[i].last_nav.is_none() {
+                self.funds[i].last_nav = self.stored_nav(&isin, today, None);
+            }
+            let f = &self.funds[i];
+            let (r, _) = f.valuation_window(&self.sources.calendar, now);
+            let latest = f.last_nav.as_ref().map(|n| n.date);
+            let up_to_date = match (latest, r) {
+                (Some(d), Some(r)) => f.spec.valuation.instant_on(d) >= r,
+                _ => false,
+            };
+            let wait = if up_to_date { NAV_RECHECK } else { NAV_RETRY };
+            if f.nav_checked.is_some_and(|t| now - t < wait) {
+                continue;
+            }
+            let since = latest.map_or(today - TimeDelta::days(NAV_HISTORY_DAYS), |d| d - TimeDelta::days(10));
+            let order = self.cfg.nav_order(&f.cfg).to_vec();
+            let query = f.cfg.query();
+            let name = f.spec.name.clone();
+            let first = f.nav_checked.is_none();
+            self.set_activity(Some(format!("Fetching NAVs for {name}")), publish);
+            let result = self.sources.navs.fetch(&query, &order, since).await;
+            self.funds[i].nav_checked = Some(now);
+            match result.source_id {
+                Some(source) => {
+                    if let Err(e) = self.sources.store.put_navs(&isin, &source, &result.navs) {
+                        tracing::warn!("database: {e}");
+                    }
+                    let nav = self.stored_nav(&isin, today, Some(source));
+                    if let Some(n) = &nav
+                        && latest != Some(n.date)
+                    {
+                        tracing::info!(fund = %isin, date = %n.date, value = n.value, "new NAV");
+                    }
+                    self.funds[i].last_nav = nav;
+                }
+                None if first => {
+                    let tried: Vec<String> = result
+                        .attempts
+                        .iter()
+                        .map(|a| match &a.outcome {
+                            AttemptOutcome::Failed(e) => format!("{}: {e}", a.source_id),
+                            AttemptOutcome::NotCovered => format!("{}: not covered", a.source_id),
+                            AttemptOutcome::UnknownSource => format!("{}: not configured", a.source_id),
+                            AttemptOutcome::Found { .. } => a.source_id.clone(),
+                        })
+                        .collect();
+                    tracing::info!(fund = %isin, "no NAV source: {}", tried.join("; "));
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// The latest stored NAV and its change against the one before.
+    pub(super) fn stored_nav(&self, isin: &Isin, today: NaiveDate, source_id: Option<String>) -> Option<NavInfo> {
+        let navs = self
+            .sources
+            .store
+            .navs(isin, today - TimeDelta::days(30))
+            .inspect_err(|e| tracing::warn!("database: {e}"))
+            .ok()?;
+        let last = navs.last()?;
+        let prev = navs.len().checked_sub(2).map(|k| &navs[k]);
+        Some(NavInfo {
+            date: last.date,
+            value: last.value,
+            currency: last.currency,
+            source_id,
+            change: prev.filter(|p| p.value > 0.0).map(|p| last.value / p.value - 1.0),
+        })
+    }
+
+    /// Fit the whole-fund regression on proxies for funds with NAV history,
+    /// daily and whenever a new NAV arrives.
+    pub(super) async fn fit_models(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        for i in 0..self.funds.len() {
+            let f = &self.funds[i];
+            let Some(last_nav) = f.last_nav.as_ref().map(|n| n.date) else {
+                continue;
+            };
+            let stale_model = f.model.as_ref().is_none_or(|m| m.last_nav < last_nav);
+            let due = match f.model_checked {
+                None => true,
+                Some(t) => now - t >= NAV_RECHECK || (stale_model && now - t >= NAV_RETRY),
+            };
+            if !due {
+                continue;
+            }
+            let isin = f.spec.isin;
+            let symbols = f.regression_symbols(&self.tables);
+            let spec = f.spec.clone();
+            self.funds[i].model_checked = Some(now);
+            // Only NAVs dated on valuation days: drops weekly or otherwise
+            // resampled points a source may have served.
+            let navs = self
+                .sources
+                .store
+                .navs(&isin, today - TimeDelta::days(NAV_HISTORY_DAYS))
+                .map(|n| -> Vec<NavPoint> {
+                    let f = &self.funds[i];
+                    n.into_iter()
+                        .filter(|p| f.is_valuation_day(&self.sources.calendar, p.date))
+                        .collect()
+                });
+            let navs = match navs {
+                Ok(n) if n.len() > MIN_MODEL_OBS && !symbols.is_empty() => n,
+                Ok(_) => continue,
+                Err(e) => {
+                    tracing::warn!("database: {e}");
+                    continue;
+                }
+            };
+            self.set_activity(Some(format!("Fitting proxy model for {}", spec.name)), publish);
+            match fit_model(&self.sources, &spec, &symbols, &navs, now).await {
+                Ok(Some(model)) => {
+                    tracing::info!(fund = %isin, r2 = model.r_squared, n = model.n_obs, betas = ?model.betas, "fitted proxy model");
+                    self.funds[i].model = Some(ProxyModel {
+                        symbols,
+                        model,
+                        last_nav,
+                    });
+                }
+                Ok(None) => tracing::info!(fund = %isin, "too little overlapping history for a proxy model"),
+                Err(e) => self.error(format!("proxy model for {}: {e}", spec.name)),
+            }
+        }
+    }
+
+    /// Fetch long NAV history once per fund (one fund per step), for the
+    /// history view. Returns whether more funds are waiting.
+    pub(super) async fn load_history(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> bool {
+        // Only funds whose regular NAV fetch found a source.
+        let eligible = |f: &FundState| !f.history_checked && f.last_nav.is_some();
+        let Some(i) = self.funds.iter().position(eligible) else {
+            return false;
+        };
+        let isin = self.funds[i].spec.isin;
+        let key = format!("nav_history:{isin}");
+        if matches!(self.sources.store.meta(&key), Ok(Some(_))) {
+            self.funds[i].history_checked = true;
+            return self.funds.iter().any(eligible);
+        }
+        let f = &self.funds[i];
+        let order = self.cfg.nav_order(&f.cfg).to_vec();
+        let query = f.cfg.query();
+        let name = f.spec.name.clone();
+        let today = now.date_naive();
+        self.set_activity(Some(format!("Fetching NAV history for {name}")), publish);
+        let result = self
+            .sources
+            .navs
+            .fetch(&query, &order, today - TimeDelta::days(365 * HISTORY_YEARS))
+            .await;
+        // Tried once per run; remembered only when a source answered.
+        self.funds[i].history_checked = true;
+        if let Some(source) = result.source_id {
+            tracing::info!(fund = %isin, n = result.navs.len(), %source, "fetched NAV history");
+            let stored = self.sources.store.put_navs(&isin, &source, &result.navs);
+            if let Err(e) = stored.and_then(|_| self.sources.store.set_meta(&key, &today.to_string())) {
+                tracing::warn!("database: {e}");
+            }
+        }
+        self.funds.iter().any(eligible)
+    }
+}
+
+/// Fit daily NAV returns on proxy returns, both measured between the fund's
+/// valuation instants and in the NAV currency. `None` if there are too few
+/// usable days.
+async fn fit_model(
+    sources: &Sources,
+    spec: &FundSpec,
+    symbols: &[Symbol],
+    navs: &[NavPoint],
+    now: DateTime<Utc>,
+) -> fondkoll_data::Result<Option<LinearModel>> {
+    let Some(first) = navs.first() else { return Ok(None) };
+    // Yahoo serves hourly bars for about two years.
+    let days = u32::try_from((now.date_naive() - first.date).num_days() + 5)
+        .unwrap_or(400)
+        .min(720);
+    let proxies: HashMap<Symbol, PriceHistory> = sources
+        .quotes
+        .recent(symbols, days, Interval::H1)
+        .await?
+        .into_iter()
+        .map(|h| (h.symbol.clone(), h))
+        .collect();
+    let nav_ccy = spec.nav_currency;
+    let mut ccys: HashSet<Currency> = proxies.values().filter_map(|h| h.currency).collect();
+    ccys.insert(nav_ccy);
+    ccys.remove(&Currency::USD);
+    let fx_list: Vec<Symbol> = ccys.iter().map(|c| fx_symbol(Currency::USD, *c)).collect();
+    let fx: HashMap<Symbol, PriceHistory> = if fx_list.is_empty() || spec.hedged {
+        HashMap::new()
+    } else {
+        sources
+            .quotes
+            .recent(&fx_list, days, Interval::H1)
+            .await?
+            .into_iter()
+            .map(|h| (h.symbol.clone(), h))
+            .collect()
+    };
+    let usd_to = |c: Currency, t: DateTime<Utc>| -> Option<f64> {
+        if c == Currency::USD {
+            return Some(1.0);
+        }
+        pricing::price_at(fx.get(&fx_symbol(Currency::USD, c))?, t)
+    };
+    // Value of one unit of `c` in the NAV currency at `t`.
+    let to_nav = |c: Currency, t: DateTime<Utc>| -> Option<f64> {
+        if spec.hedged || c == nav_ccy {
+            return Some(1.0);
+        }
+        Some(usd_to(nav_ccy, t)? / usd_to(c, t)?)
+    };
+
+    let mut y = Vec::new();
+    let mut rows = Vec::new();
+    for pair in navs.windows(2) {
+        let (n0, n1) = (&pair[0], &pair[1]);
+        if (n1.date - n0.date).num_days() > 7 || n0.value <= 0.0 {
+            continue;
+        }
+        let (t0, t1) = (spec.valuation.instant_on(n0.date), spec.valuation.instant_on(n1.date));
+        let ret = n1.value / n0.value - 1.0;
+        let row: Option<Vec<f64>> = symbols
+            .iter()
+            .map(|s| {
+                let h = proxies.get(s)?;
+                let (p0, p1) = (pricing::price_at(h, t0)?, pricing::price_at(h, t1)?);
+                let c = h.currency.unwrap_or(Currency::USD);
+                let x = (p1 / p0) * (to_nav(c, t1)? / to_nav(c, t0)?) - 1.0;
+                (x.is_finite() && x.abs() < MAX_DAILY_RETURN).then_some(x)
+            })
+            .collect();
+        if let Some(row) = row
+            && ret.abs() < MAX_DAILY_RETURN
+        {
+            y.push(ret);
+            rows.push(row);
+        }
+    }
+    if y.len() < MIN_MODEL_OBS {
+        return Ok(None);
+    }
+    LinearModel::fit(&y, &rows, RegressionOptions::default())
+        .map(Some)
+        .map_err(|e| fondkoll_data::DataError::parse("proxy regression", e.to_string()))
+}
