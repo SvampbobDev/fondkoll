@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use egui_plot::{Corner, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points};
 use fondkoll_core::series::{self, DatedSeries, Period};
 use fondkoll_core::{Currency, Isin, NavPoint, Symbol};
+use fondkoll_data::export::{export_csv, export_dir};
 use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow, daily_currency_key};
@@ -109,6 +110,8 @@ pub struct HistoryView {
     curves: HashMap<(Isin, NaiveDate), Vec<IntradayPoint>>,
     /// Selected past day per fund.
     day: HashMap<Isin, NaiveDate>,
+    /// Outcome of the last CSV export: the folder, or what went wrong.
+    exported: Option<Result<(PathBuf, String), String>>,
 }
 
 impl Default for HistoryView {
@@ -126,12 +129,14 @@ impl Default for HistoryView {
             bench: HashMap::new(),
             curves: HashMap::new(),
             day: HashMap::new(),
+            exported: None,
         }
     }
 }
 
 impl HistoryView {
     pub fn show(&mut self, ui: &mut Ui, snap: &Snapshot, f: &FundView, db_path: PathBuf) {
+        let db_dir = db_path.parent().map(PathBuf::from).unwrap_or_default();
         if snap.status.last_update != self.loaded_for {
             self.loaded_for = snap.status.last_update;
             self.navs.clear();
@@ -196,6 +201,52 @@ impl HistoryView {
         }
         ui.add_space(14.0);
         self.past_days(ui, f);
+        ui.add_space(14.0);
+        self.export(ui, snap, &db_dir);
+    }
+
+    /// Export every fund's stored NAVs, intraday estimates and finals as CSV
+    /// into a new folder under Downloads (or next to the database).
+    fn export(&mut self, ui: &mut Ui, snap: &Snapshot, db_dir: &std::path::Path) {
+        ui.horizontal(|ui| {
+            if ui
+                .button("Export CSV…")
+                .on_hover_text("NAV history, intraday estimates and final estimates of all funds, as three CSV files")
+                .clicked()
+            {
+                let parent = dirs::download_dir().unwrap_or_else(|| db_dir.to_path_buf());
+                let dir = export_dir(&parent, chrono::Local::now());
+                let funds: Vec<(Isin, String)> = snap.funds.iter().map(|f| (f.isin, f.name.clone())).collect();
+                self.exported = Some(
+                    export_csv(self.store(), &funds, &dir)
+                        .map(|s| {
+                            let note = format!(
+                                "{} NAVs, {} intraday estimates and {} finals",
+                                s.navs, s.intraday, s.finals
+                            );
+                            (dir, note)
+                        })
+                        .map_err(|e| e.to_string()),
+                );
+            }
+            match &self.exported {
+                Some(Ok((dir, note))) => {
+                    ui.label(
+                        RichText::new(format!("{note} written to {}", dir.display()))
+                            .small()
+                            .color(MUTED),
+                    );
+                    #[cfg(windows)]
+                    if ui.small_button("Open folder").clicked() {
+                        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    }
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(format!("Export failed: {e}")).small().color(RED));
+                }
+                None => {}
+            }
+        });
     }
 
     fn ensure_reader(&mut self, path: PathBuf) -> Result<(), String> {

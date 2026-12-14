@@ -18,6 +18,7 @@ fondkoll-data.workspace = true
 fondkoll-engine.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+dirs.workspace = true
 eframe.workspace = true
 egui_plot.workspace = true
 notify-rust.workspace = true

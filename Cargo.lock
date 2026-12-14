@@ -1268,6 +1268,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "dirs",
  "eframe",
  "egui_plot",
  "fondkoll-core",

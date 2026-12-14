@@ -22,24 +22,28 @@ use fondkoll_engine::{AccuracyView, Snapshot, status_summary};
 struct Args {
     config: Option<PathBuf>,
     once: bool,
+    /// Write the stored history as CSV into this folder and exit.
+    export: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         config: None,
         once: false,
+        export: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--once" => args.once = true,
+            "--export" => args.export = Some(it.next().ok_or("--export needs a folder")?.into()),
             "--config" => args.config = Some(it.next().ok_or("--config needs a path")?.into()),
             "-h" | "--help" => {
-                return Err("usage: fondkoll [--config <path>] [--once]".into());
+                return Err("usage: fondkoll [--config <path>] [--once | --export <folder>]".into());
             }
             other => {
                 return Err(format!(
-                    "unknown argument `{other}`\nusage: fondkoll [--config <path>] [--once]"
+                    "unknown argument `{other}`\nusage: fondkoll [--config <path>] [--once | --export <folder>]"
                 ));
             }
         }
@@ -94,10 +98,35 @@ fn main() -> ExitCode {
     if args.once {
         return run_once(cfg);
     }
+    if let Some(dir) = &args.export {
+        return run_export(&cfg, dir);
+    }
     match ui::run(cfg, note) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("fondkoll: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_export(cfg: &Config, dir: &std::path::Path) -> ExitCode {
+    let funds: Vec<_> = cfg.funds.iter().map(|f| (f.isin, f.name.clone())).collect();
+    let result = fondkoll_data::Store::open_reader(cfg.database_path())
+        .and_then(|store| fondkoll_data::export::export_csv(&store, &funds, dir));
+    match result {
+        Ok(s) => {
+            println!(
+                "{} NAVs, {} intraday estimates and {} finals written to {}",
+                s.navs,
+                s.intraday,
+                s.finals,
+                dir.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("fondkoll: export failed: {e}");
             ExitCode::FAILURE
         }
     }

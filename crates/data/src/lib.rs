@@ -10,6 +10,7 @@ pub mod config;
 pub mod config_doc;
 pub mod error;
 pub mod exchanges;
+pub mod export;
 pub mod holdings;
 pub mod http;
 pub mod nav;

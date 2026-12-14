@@ -28,7 +28,6 @@ Follow-ups:
   and a portfolio total. New `[[fund]] units` setting, a column in the overview and a total row.
 * **Fix mappings from the UI — M.** From the Holdings tab, set a ticker override or alternative listing for a
   holding, written into `fondkoll.toml` through `ConfigDocument`. Today this needs a manual file edit.
-* **Export — S.** CSV export of NAV history, intraday estimates and finals.
 
 ## 4. Usability
 
@@ -54,6 +53,7 @@ Follow-ups:
 
 ## Done
 
+* Export: CSV of NAV history, intraday estimates and finals (History tab button, `--export`).
 * Holdings table: a Holdings tab with every holding, its signal and move, filtered and sortable.
 * Alerts: desktop notifications for large estimates and NAVs that differ from the estimate.
 * Overshoot explained: mostly holdings drift since the filing (scale now weights recent days); Robur Technology

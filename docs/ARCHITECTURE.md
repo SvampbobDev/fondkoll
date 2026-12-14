@@ -9,7 +9,7 @@ can start in the right file.
 core   (fondkoll-core)    domain types and maths. No I/O, no async, no tokio. Reusable by a future server.
 data   (fondkoll-data)    source traits, source adapters, HTTP plumbing, config, SQLite store.
 engine (fondkoll-engine)  the update loop: turns holdings + prices + FX into estimates, records and tunes them.
-app    (fondkoll)         the egui window, the settings window and the `--once` CLI. The only binary.
+app    (fondkoll)         the egui window, the settings window and the `--once`/`--export` CLI. The only binary.
 ```
 
 Dependencies point one way: `app → engine → data → core`. The UI never talks to a data source directly, except
@@ -162,10 +162,13 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   against the published NAV (windows from `AccuracyView::windows`). Funds can be shown in their NAV currency or
   all in the base currency, converted at each day's close from the stored daily USD rates (`series::cross_rate`,
   `series::convert`). Benchmarks (dashed) come from the same stored daily closes.
+* `data/src/export.rs`: CSV export of every fund's NAVs, intraday estimates and finals (`navs.csv`, `intraday.csv`,
+  `finals.csv`; returns as fractions, UTC times). Used by `--export` and the History tab's "Export CSV…" button
+  (a new folder under Downloads).
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
-* `app/src/main.rs`: argument parsing, config loading, logging (`FONDKOLL_LOG`), `--once`.
+* `app/src/main.rs`: argument parsing, config loading, logging (`FONDKOLL_LOG`), `--once`, `--export <folder>`.
 
 ## Recipes
 

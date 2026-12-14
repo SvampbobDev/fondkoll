@@ -42,6 +42,7 @@ Requires Rust 1.95 or later.
 ```powershell
 cargo build --release --bin fondkoll   # target\release\fondkoll.exe
 cargo run --release -- --once          # one update printed to the console, then exit
+cargo run --release -- --export out    # stored NAVs, intraday estimates and finals as CSV in out/
 cargo test --workspace
 ```
 
