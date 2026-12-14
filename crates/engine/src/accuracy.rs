@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use fondkoll_core::accuracy::ewma_rmse;
+use fondkoll_core::accuracy::{ewma_rms, ewma_rmse};
 use fondkoll_core::{AccuracyPoint, AccuracyStats};
 use fondkoll_data::FinalEstimate;
 
@@ -61,6 +61,9 @@ pub struct Tuning {
     pub residual_beta: f64,
     /// Exponentially weighted RMSE of the daily errors.
     pub tracking_error: Option<f64>,
+    /// Exponentially weighted RMS of the published daily returns on the same
+    /// days: the size of a typical day's move.
+    pub daily_volatility: Option<f64>,
     /// Mean data score (confidence without the tracking factor) of the days
     /// behind `tracking_error`.
     pub mean_confidence: Option<f64>,
@@ -75,6 +78,7 @@ impl Default for Tuning {
             scale: 1.0,
             residual_beta: 1.0,
             tracking_error: None,
+            daily_volatility: None,
             mean_confidence: None,
             stats: None,
             outliers: 0,
@@ -99,6 +103,8 @@ impl Tuning {
             .collect();
         let n = points.len();
         let tracking_error = (n >= MIN_TE_DAYS).then(|| ewma_rmse(&points, TE_HALF_LIFE)).flatten();
+        let actuals: Vec<f64> = points.iter().map(|p| p.actual).collect();
+        let daily_volatility = (n >= MIN_TE_DAYS).then(|| ewma_rms(&actuals, TE_HALF_LIFE)).flatten();
         let mean_confidence =
             (n >= MIN_TE_DAYS).then(|| usable.iter().map(|(f, _)| f.confidence).sum::<f64>() / n as f64);
         let scale = fit_scale(&usable);
@@ -106,10 +112,18 @@ impl Tuning {
             scale,
             residual_beta: residual_beta(&usable, scale),
             tracking_error,
+            daily_volatility,
             mean_confidence,
             stats: AccuracyStats::compute(&points),
             outliers: outliers.len(),
         }
+    }
+
+    /// The tracking error relative to the fund's daily volatility, for the
+    /// confidence score.
+    pub fn relative_error(&self) -> Option<f64> {
+        let vol = self.daily_volatility.filter(|v| *v > 0.0)?;
+        Some(self.tracking_error? / vol)
     }
 
     /// Expected size of today's error: the tracking error scaled by how
@@ -374,6 +388,21 @@ mod tests {
         assert_relative_eq!(t.expected_error(0.4).unwrap(), 0.004);
         assert_relative_eq!(t.expected_error(0.0).unwrap(), 0.006); // capped
         assert!(Tuning::default().expected_error(0.8).is_none());
+    }
+
+    #[test]
+    fn relative_error_compares_with_the_daily_moves() {
+        let t = Tuning {
+            tracking_error: Some(0.004),
+            daily_volatility: Some(0.02),
+            ..Tuning::default()
+        };
+        assert_relative_eq!(t.relative_error().unwrap(), 0.2);
+        let calm = Tuning {
+            daily_volatility: Some(0.0),
+            ..t.clone()
+        };
+        assert!(calm.relative_error().is_none());
     }
 
     /// Valuation days 0, 3, 4, 5, 6 (1 and 2 are a weekend).

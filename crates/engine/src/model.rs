@@ -307,7 +307,7 @@ impl ModelContext<'_> {
             residual_quality: residual.as_ref().map_or(0.0, |(r, ..)| r.quality),
             live_share: est.live_share(),
             holdings_age_days: f.snapshot.as_ref().map(|s| s.age_days(at.date_naive())),
-            tracking_error: f.tuning.tracking_error,
+            relative_error: f.tuning.relative_error(),
             missing_fx: !est.missing_fx.is_empty(),
         });
 

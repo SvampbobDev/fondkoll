@@ -14,9 +14,6 @@ Follow-ups:
 
 ## 2. Accuracy
 
-* **Tracking factor relative to volatility — S.** The tracking factor uses the absolute tracking error, so a
-  volatile fund (Robur Technology, β 1.79) stays Low even when its estimates track the NAV closely (correlation
-  0.99). Measuring the error relative to the fund's daily volatility would judge funds on equal terms.
 * **Longer tuning history — S.** Finals are replayed for only `REPLAY_DAYS` = 28 days, so about 18 days with a
   NAV, which makes `scale`, `residual_beta` and the tracking error noisy. Replay 60–90 days, falling back to hourly
   bars where 15-minute bars run out. `engine/src/engine/finals.rs` (`record_finals`), `estimates.rs` (`fetch_bars`).
@@ -65,6 +62,7 @@ Follow-ups:
 
 ## Done
 
+* Confidence judges the tracking error relative to the fund's daily volatility.
 * History: benchmarks (the fund's proxies and configured Yahoo symbols) from daily closes.
 * History: compare funds in the base currency, converted with daily FX closes.
 * Split `engine.rs` into one module per phase.

@@ -18,8 +18,10 @@ pub struct ConfidenceInputs {
     pub live_share: f64,
     /// Age of the holdings in days; `None` for proxy-only funds.
     pub holdings_age_days: Option<i64>,
-    /// Historical standard deviation of (estimate − actual) daily returns.
-    pub tracking_error: Option<f64>,
+    /// Historical RMS of (estimate − actual) daily returns relative to the
+    /// RMS of the actual daily returns: how large the error is next to a
+    /// typical day's move, so volatile and calm funds are judged alike.
+    pub relative_error: Option<f64>,
     /// Some FX rate was missing.
     pub missing_fx: bool,
 }
@@ -43,8 +45,9 @@ pub struct Confidence {
     pub data_score: f64,
 }
 
-/// Tracking error (daily) at which the tracking factor halves.
-const TE_HALF: f64 = 0.005;
+/// Relative error at which the tracking factor halves: the estimate misses
+/// by half a typical day's move.
+const REL_HALF: f64 = 0.5;
 /// Holdings age at which the age factor reaches its floor.
 const AGE_FLOOR_DAYS: f64 = 365.0;
 const AGE_FLOOR: f64 = 0.6;
@@ -66,9 +69,9 @@ impl Confidence {
         });
 
         let te_factor = i
-            .tracking_error
+            .relative_error
             .filter(|t| t.is_finite() && *t >= 0.0)
-            .map_or(1.0, |t| 1.0 / (1.0 + t / TE_HALF));
+            .map_or(1.0, |t| 1.0 / (1.0 + t / REL_HALF));
 
         let fx_factor = if i.missing_fx { 0.8 } else { 1.0 };
 
@@ -100,7 +103,7 @@ mod tests {
             residual_quality: 0.0,
             live_share: 1.0,
             holdings_age_days: Some(0),
-            tracking_error: None,
+            relative_error: None,
             missing_fx: false,
         }
     }
@@ -109,12 +112,12 @@ mod tests {
     fn data_score_leaves_out_the_tracking_factor() {
         let mut i = base();
         i.coverage = 0.5;
-        i.tracking_error = Some(0.005);
+        i.relative_error = Some(0.5);
         let c = Confidence::score(&i);
         assert!((c.data_score - 0.5).abs() < 1e-12);
         assert!(
             (c.score - 0.25).abs() < 1e-12,
-            "the tracking factor halves the score at 0.5 %"
+            "the tracking factor halves the score when the error is half a typical move"
         );
     }
 
@@ -132,7 +135,7 @@ mod tests {
             |i| i.coverage = 0.5,
             |i| i.live_share = 0.0,
             |i| i.holdings_age_days = Some(120),
-            |i| i.tracking_error = Some(0.003),
+            |i| i.relative_error = Some(0.2),
             |i| i.missing_fx = true,
         ];
         for t in tweaks {
@@ -162,7 +165,7 @@ mod tests {
             residual_quality: -1.0,
             live_share: 2.0,
             holdings_age_days: Some(-5),
-            tracking_error: Some(f64::INFINITY),
+            relative_error: Some(f64::INFINITY),
             missing_fx: false,
         };
         let c = Confidence::score(&i);

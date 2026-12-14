@@ -97,9 +97,11 @@ market's last close before that time); parsing and instant maths are in `core/sr
 4. **Tuning** (`engine/src/accuracy.rs`, `Tuning::from_finals`), from past finals vs. NAVs:
    * `scale`: fund-wide multiplier on the estimate (Bayesian slope, prior 1).
    * `residual_beta`: multiplier on the modelled part.
-   * `tracking_error`: EWMA RMSE of the error; drives confidence and the "typical error" band.
-5. **Confidence** (`core/src/confidence.rs`): coverage + residual quality, live share, holdings age, tracking
-   error, missing FX → a 0–1 score and Low/Medium/High. `data_score` is the same without the tracking factor;
+   * `tracking_error`: EWMA RMSE of the error; drives the "typical error" band.
+   * `daily_volatility`: EWMA RMS of the published returns on the same days. `relative_error()` = tracking error ÷
+     volatility drives confidence, so a volatile fund is not marked down for errors that are small next to its moves.
+5. **Confidence** (`core/src/confidence.rs`): coverage + residual quality, live share, holdings age, relative
+   error (the tracking factor halves at 0.5), missing FX → a 0–1 score and Low/Medium/High. `data_score` is the same without the tracking factor;
    it is what estimates store as `confidence`, and the typical error band is the tracking error × the finals' mean
    `data_score` ÷ today's (so the track record is not counted twice).
 

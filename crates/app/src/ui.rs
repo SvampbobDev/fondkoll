@@ -407,7 +407,15 @@ fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
         ));
     }
     if let Some(te) = t.tracking_error {
-        notes.push(format!("tracking error ±{:.3}% feeds the confidence score", te * 100.0));
+        let relative = match (t.relative_error(), t.daily_volatility) {
+            (Some(r), Some(v)) => format!(
+                ", {:.0}% of a typical day's move (±{:.2}%), feeds the confidence score",
+                r * 100.0,
+                v * 100.0
+            ),
+            _ => String::new(),
+        };
+        notes.push(format!("tracking error ±{:.3}%{relative}", te * 100.0));
     }
     if t.scale != 1.0 {
         notes.push(format!("whole estimate tuned ×{:.2}", t.scale));

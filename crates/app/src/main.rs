@@ -149,8 +149,12 @@ fn print_accuracy(a: &AccuracyView) {
         ),
     }
     if let Some(te) = t.tracking_error {
+        let relative = t
+            .relative_error()
+            .map(|r| format!(" ({:.0}% of a typical day's move)", r * 100.0))
+            .unwrap_or_default();
         println!(
-            "  tuning: tracking error {:.3}%, whole estimate ×{:.2}, modelled part ×{:.2}",
+            "  tuning: tracking error {:.3}%{relative}, whole estimate ×{:.2}, modelled part ×{:.2}",
             te * 100.0,
             t.scale,
             t.residual_beta

@@ -100,14 +100,21 @@ impl AccuracyStats {
 /// Exponentially weighted RMSE of the errors, most recent last. `half_life`
 /// is in observations. Used to weight recent accuracy more when tuning.
 pub fn ewma_rmse(points: &[AccuracyPoint], half_life: f64) -> Option<f64> {
+    let errors: Vec<f64> = points.iter().map(AccuracyPoint::error).collect();
+    ewma_rms(&errors, half_life)
+}
+
+/// Exponentially weighted root mean square of `values`, most recent last,
+/// skipping values that are not finite. `half_life` is in observations.
+pub fn ewma_rms(values: &[f64], half_life: f64) -> Option<f64> {
     if !(half_life.is_finite() && half_life > 0.0) {
         return None;
     }
     let decay = 0.5_f64.powf(1.0 / half_life);
     let mut w = 1.0;
     let (mut num, mut den) = (0.0, 0.0);
-    for p in points.iter().rev().filter(|p| p.error().is_finite()) {
-        num += w * p.error() * p.error();
+    for v in values.iter().rev().filter(|v| v.is_finite()) {
+        num += w * v * v;
         den += w;
         w *= decay;
     }
