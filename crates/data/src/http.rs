@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -104,7 +104,7 @@ where
             Ok(resp) if resp.status().is_success() => return Ok(resp),
             Ok(resp) => {
                 let status = resp.status();
-                let url = resp.url().to_string();
+                let url = redacted(resp.url());
                 let transient = status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
                 if !transient || last {
                     return Err(if status == StatusCode::TOO_MANY_REQUESTS {
@@ -125,12 +125,47 @@ where
                 }
             }
             Err(e) if !last && (e.is_timeout() || e.is_connect()) => {
+                let e = DataError::from(e);
                 tracing::debug!(error = %e, "transient HTTP error, retrying");
                 tokio::time::sleep(delay).await;
             }
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// Query parameters whose values are credentials (EODHD's `api_token`, and
+/// the usual names other APIs use).
+const SECRET_PARAMS: [&str; 6] = ["api_token", "apikey", "api_key", "token", "access_token", "key"];
+
+/// `url` with the values of credential parameters replaced, so it can go
+/// into errors, logs and the UI.
+pub fn redact_url(url: &mut Url) {
+    if !url.query_pairs().any(|(k, _)| is_secret(&k)) {
+        return;
+    }
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| {
+            let v = if is_secret(&k) {
+                "REDACTED".to_owned()
+            } else {
+                v.into_owned()
+            };
+            (k.into_owned(), v)
+        })
+        .collect();
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+}
+
+fn redacted(url: &Url) -> String {
+    let mut u = url.clone();
+    redact_url(&mut u);
+    u.to_string()
+}
+
+fn is_secret(name: &str) -> bool {
+    SECRET_PARAMS.iter().any(|s| name.eq_ignore_ascii_case(s))
 }
 
 /// Parse `Retry-After` (seconds) or the IETF `RateLimit-Reset` header.
@@ -150,6 +185,58 @@ fn retry_after(resp: &Response) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_in_urls_are_redacted() {
+        let mut u: Url = "https://eodhd.com/api/eod/X.EUFUND?api_token=s3cret&fmt=json&from=2026-01-01"
+            .parse()
+            .unwrap();
+        redact_url(&mut u);
+        let s = u.to_string();
+        assert!(!s.contains("s3cret"), "{s}");
+        assert!(
+            s.contains("api_token=REDACTED") && s.contains("fmt=json") && s.contains("from=2026-01-01"),
+            "{s}"
+        );
+        let mut plain: Url = "https://query1.finance.yahoo.com/v8/finance/spark?symbols=AAPL"
+            .parse()
+            .unwrap();
+        let before = plain.clone();
+        redact_url(&mut plain);
+        assert_eq!(plain, before);
+    }
+
+    #[tokio::test]
+    async fn status_errors_do_not_carry_the_key() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+        let client = reqwest::Client::new();
+        let url = format!("{}/api/eod/X?api_token=s3cret", server.uri());
+        let retry = Retry {
+            attempts: 1,
+            base_delay: Duration::from_millis(1),
+        };
+        let err = send_with_retry(|| client.get(&url), retry, None).await.unwrap_err();
+        let text = err.to_string();
+        assert!(matches!(err, DataError::RateLimited(_)), "{text}");
+        assert!(!text.contains("s3cret"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn transport_errors_do_not_carry_the_key() {
+        // Nothing listens on port 9 of localhost: the request fails to connect.
+        let client = reqwest::Client::new();
+        let e = client
+            .get("http://127.0.0.1:9/x?api_token=s3cret")
+            .send()
+            .await
+            .unwrap_err();
+        let text = format!("{}", DataError::from(e));
+        assert!(!text.contains("s3cret"), "{text}");
+    }
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

@@ -5,7 +5,8 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum DataError {
     #[error("HTTP request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    /// Built through `From`, which redacts credentials in the URL.
+    Http(#[source] reqwest::Error),
 
     #[error("{url} returned HTTP {status}")]
     Status { url: String, status: u16 },
@@ -39,6 +40,16 @@ pub enum DataError {
 
     #[error("background task failed: {0}")]
     Task(String),
+}
+
+impl From<reqwest::Error> for DataError {
+    /// reqwest errors print their URL; keep API keys in it out of errors.
+    fn from(mut e: reqwest::Error) -> Self {
+        if let Some(url) = e.url_mut() {
+            crate::http::redact_url(url);
+        }
+        DataError::Http(e)
+    }
 }
 
 impl DataError {
