@@ -36,6 +36,11 @@ eodhd_key = { env = "EODHD_API_KEY" }          # optional paid NAV source
 check = true
 repo = "SvampbobDev/fondkoll"                 # GitHub releases to check
 
+# Desktop notifications, in percent; leave out to turn one off.
+[alerts]
+# estimate_move = 2.0      # a fund's estimate for the day moves at least this much
+# nav_difference = 1.0     # a published NAV differs this much from the final estimate
+
 # Source order used unless a fund says otherwise.
 #   fi_se      Swedish funds, Finansinspektionen quarterly filings
 #   sec_nport  US funds, SEC N-PORT filings (key: ticker or series id)

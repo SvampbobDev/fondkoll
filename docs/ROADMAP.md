@@ -26,8 +26,6 @@ Follow-ups:
 
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
   and a portfolio total. New `[[fund]] units` setting, a column in the overview and a total row.
-* **Alerts — S.** Desktop notification when a fund's estimate moves more than a set threshold, or when a NAV is
-  published that differs a lot from the estimate.
 * **Holdings table — S.** The full holdings list in the detail view: weight, symbol, signal status, today's move,
   with filtering, so unmapped or stale positions are easy to find.
 * **Fix mappings from the UI — M.** From the holdings table, set a ticker override or alternative listing for a
@@ -58,6 +56,7 @@ Follow-ups:
 
 ## Done
 
+* Alerts: desktop notifications for large estimates and NAVs that differ from the estimate.
 * Overshoot explained: mostly holdings drift since the filing (scale now weights recent days); Robur Technology
   also converts at the 16:00 London FX fixing (`fx_fixing`).
 * Tuning history: finals replayed for 90 days (15-minute bars for about 12 weeks, hourly before).

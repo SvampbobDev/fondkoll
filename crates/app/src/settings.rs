@@ -105,6 +105,9 @@ struct Draft {
     base_currency: String,
     refresh_seconds: u64,
     benchmarks: String,
+    /// Alert thresholds in percent; `None` is off.
+    alert_move: Option<f64>,
+    alert_nav: Option<f64>,
     data_dir: String,
     holdings_dir: String,
     navs_dir: String,
@@ -134,6 +137,8 @@ impl Draft {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", "),
+            alert_move: cfg.alerts.estimate_move,
+            alert_nav: cfg.alerts.nav_difference,
             data_dir: dir(&cfg.data_dir),
             holdings_dir: dir(&cfg.holdings_dir),
             navs_dir: dir(&cfg.navs_dir),
@@ -167,6 +172,9 @@ impl Draft {
         }
         if self.refresh_seconds != was.refresh_seconds {
             doc.set_refresh_seconds(self.refresh_seconds);
+        }
+        if (self.alert_move, self.alert_nav) != (was.alert_move, was.alert_nav) {
+            doc.set_alerts(self.alert_move, self.alert_nav);
         }
         if split(&self.benchmarks) != split(&was.benchmarks) {
             doc.set_benchmarks(&split(&self.benchmarks));
@@ -639,6 +647,34 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
             )
             .on_hover_text("Yahoo symbols to compare funds with in the History tab, besides each fund's proxies");
             ui.end_row();
+            for (label, value, default, hint) in [
+                (
+                    "Alert when an estimate moves",
+                    &mut d.alert_move,
+                    2.0,
+                    "A desktop notification once per fund and day when the estimate moves at least this much",
+                ),
+                (
+                    "Alert when a NAV differs",
+                    &mut d.alert_nav,
+                    1.0,
+                    "A desktop notification when a published NAV differs at least this much from the final estimate",
+                ),
+            ] {
+                ui.label(label);
+                ui.horizontal(|ui| {
+                    let mut on = value.is_some();
+                    if ui.checkbox(&mut on, "").on_hover_text(hint).changed() {
+                        *value = on.then_some(default);
+                    }
+                    if let Some(v) = value {
+                        ui.add(egui::DragValue::new(v).range(0.1..=20.0).speed(0.05).suffix(" %"));
+                    } else {
+                        ui.label(RichText::new("off").color(MUTED));
+                    }
+                });
+                ui.end_row();
+            }
             for (label, value, hint) in [
                 ("Data folder", &mut d.data_dir, default_data.clone()),
                 (

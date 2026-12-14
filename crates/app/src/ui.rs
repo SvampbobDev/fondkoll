@@ -35,7 +35,12 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             let ctx = cc.egui_ctx.clone();
             let updater = start_updater(&cfg, &cc.egui_ctx);
-            let engine = fondkoll_engine::start(cfg, Some(note), Arc::new(move || ctx.request_repaint()));
+            let engine = fondkoll_engine::start(
+                cfg,
+                Some(note),
+                Arc::new(move || ctx.request_repaint()),
+                Arc::new(show_alert),
+            );
             Ok(Box::new(FondkollApp {
                 engine,
                 updater,
@@ -47,6 +52,22 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// Show an alert as a desktop notification, on its own thread so a slow
+/// notification service never holds up the engine.
+fn show_alert(alert: fondkoll_engine::Alert) {
+    tracing::info!(title = %alert.title, "alert");
+    std::thread::spawn(move || {
+        if let Err(e) = notify_rust::Notification::new()
+            .appname("Fondkoll")
+            .summary(&alert.title)
+            .body(&alert.body)
+            .show()
+        {
+            tracing::warn!("cannot show notification: {e}");
+        }
+    });
 }
 
 /// The update checker. Debug builds only notify: installing would replace

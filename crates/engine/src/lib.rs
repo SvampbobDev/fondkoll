@@ -40,6 +40,16 @@ pub enum Command {
 /// Called after each published snapshot (the UI requests a repaint).
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
+/// Something worth a desktop notification (see `[alerts]` in the config).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alert {
+    pub title: String,
+    pub body: String,
+}
+
+/// Receives alerts, on the engine thread.
+pub type AlertSink = Arc<dyn Fn(Alert) + Send + Sync>;
+
 /// A running engine.
 #[derive(Debug)]
 pub struct EngineHandle {
@@ -86,7 +96,7 @@ impl Drop for EngineHandle {
 
 /// Start the engine on a background thread. `config_note` is shown in the
 /// UI status (where the config came from).
-pub fn start(cfg: Config, config_note: Option<String>, notify: Notify) -> EngineHandle {
+pub fn start(cfg: Config, config_note: Option<String>, notify: Notify, alerts: AlertSink) -> EngineHandle {
     let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot::default()));
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (cfg_tx, cfg_rx) = watch::channel((Arc::new(cfg), config_note.clone()));
@@ -104,7 +114,7 @@ pub fn start(cfg: Config, config_note: Option<String>, notify: Notify) -> Engine
                     return;
                 }
             };
-            rt.block_on(run(cfg_rx, snap_tx, cmd_rx, notify));
+            rt.block_on(run(cfg_rx, snap_tx, cmd_rx, notify, alerts));
         })
         .expect("spawn engine thread");
     EngineHandle {
@@ -131,6 +141,7 @@ async fn run(
     tx: watch::Sender<Arc<Snapshot>>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     notify: Notify,
+    alerts: AlertSink,
 ) {
     let publish = |s: Arc<Snapshot>| {
         let _ = tx.send(s);
@@ -153,6 +164,7 @@ async fn run(
             }
         };
         engine.status_mut().config_note = config_note;
+        engine.set_alert_sink(alerts.clone());
         publish(Arc::new(engine.snapshot(Utc::now())));
         loop {
             let now = Utc::now();

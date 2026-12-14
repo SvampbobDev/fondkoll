@@ -132,6 +132,16 @@ pub struct UpdateConfig {
     pub repo: String,
 }
 
+/// Desktop notifications. Thresholds are in percent; unset means off.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertConfig {
+    /// A fund's estimate for the day moves at least this much (e.g. 2.0).
+    pub estimate_move: Option<f64>,
+    /// A published NAV differs at least this much from the final estimate.
+    pub nav_difference: Option<f64>,
+}
+
 fn yes() -> bool {
     true
 }
@@ -240,6 +250,8 @@ pub struct Config {
     pub defaults: Defaults,
     #[serde(default)]
     pub update: UpdateConfig,
+    #[serde(default)]
+    pub alerts: AlertConfig,
     /// Identifier → symbol overrides for all funds.
     #[serde(default)]
     pub ticker_overrides: BTreeMap<String, Symbol>,
@@ -345,6 +357,16 @@ impl Config {
         for key in self.alt_listings.keys() {
             if key.parse::<Isin>().is_err() {
                 return Err(DataError::Config(format!("alt_listings: '{key}' is not an ISIN")));
+            }
+        }
+        for (name, v) in [
+            ("estimate_move", self.alerts.estimate_move),
+            ("nav_difference", self.alerts.nav_difference),
+        ] {
+            if v.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
+                return Err(DataError::Config(format!(
+                    "alerts.{name} must be a positive percentage"
+                )));
             }
         }
         if self.refresh_seconds < 10 {

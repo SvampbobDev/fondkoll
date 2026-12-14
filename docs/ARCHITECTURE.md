@@ -76,6 +76,7 @@ accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling 
 | `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from bars (`REPLAY_DAYS` = 90): 15-minute bars as far back as Yahoo's `60d` spark range reaches (about 12 weeks, `INTRADAY_RANGE_DAYS`), hourly bars for older days. Replays also store the day's curve (an estimate per bar end) as backfilled intraday points; days already attempted are tracked in `meta` (`curve_checked:<ISIN>`). | `estimates_final`, `estimates_intraday` |
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
+| `check_alerts` | Desktop alerts (`[alerts]`): an estimate past `estimate_move` %, once per fund and valuation window; a new NAV that differs from the final estimate by `nav_difference` %. Sent ones are kept in `meta` (`alert_move:`/`alert_nav:<ISIN>`). The app's `AlertSink` shows them with notify-rust. | `engine/src/engine/alerts.rs` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
 | `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
 
@@ -127,6 +128,7 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
 * `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing
   the result as a `Config`, writes atomically. Used by the settings window.
 * `benchmarks`: Yahoo symbols offered in the History tab (Settings → General).
+* `[alerts]`: `estimate_move` and `nav_difference` thresholds in percent; unset is off (Settings → General).
 * `[update]`: `check` (default on) and `repo` (`DEFAULT_UPDATE_REPO`). Read once at start, not on reload.
 * Credentials (`[api]`) are `{ env = "...", value = "..." }`; the env var wins. Held as `Secret`, never logged.
   The SEC User-Agent must come from config/env only.

@@ -17,7 +17,8 @@
 //! 8. computes estimates, stores an intraday point and publishes a snapshot.
 //!
 //! Phases live in submodules: `holdings` (1–2), `navs` (3 and the long NAV
-//! history), `prices` (4–5), `estimates` (6 and 8) and `finals` (7).
+//! history), `prices` (4–5), `estimates` (6 and 8), `finals` (7) and
+//! `alerts` (desktop notifications after 8).
 //!
 //! Between steps it sleeps `refresh_seconds` while a relevant market is open,
 //! otherwise until the next market open or valuation point (at most 15 min).
@@ -51,7 +52,9 @@ use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, Referen
 use crate::view::{
     AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationWindow,
 };
+use crate::{Alert, AlertSink};
 
+mod alerts;
 mod estimates;
 mod finals;
 mod holdings;
@@ -206,6 +209,8 @@ pub struct Engine {
     references: HashMap<DateTime<Utc>, ReferenceData>,
     /// Fund ISINs no holdings source covered, and when that was found.
     no_underlying: HashMap<Isin, DateTime<Utc>>,
+    /// Where alerts go; none for `--once`.
+    alert_sink: Option<AlertSink>,
     /// FX at the fixing instants of funds that convert at one.
     fx_fixes: HashMap<DateTime<Utc>, FxSnapshot>,
     fx_fixes_tried: Option<DateTime<Utc>>,
@@ -243,11 +248,16 @@ impl Engine {
             fx_now: FxSnapshot::new(Currency::USD),
             references: HashMap::new(),
             no_underlying: HashMap::new(),
+            alert_sink: None,
             fx_fixes: HashMap::new(),
             fx_fixes_tried: None,
             daily_checked: HashMap::new(),
             status: EngineStatus::default(),
         }
+    }
+
+    pub fn set_alert_sink(&mut self, sink: AlertSink) {
+        self.alert_sink = Some(sink);
     }
 
     pub fn status_mut(&mut self) -> &mut EngineStatus {
@@ -281,6 +291,7 @@ impl Engine {
         self.record_finals(now, publish).await;
         self.update_accuracy(now);
         self.compute_estimates(now);
+        self.check_alerts(now);
         let more_history = self.load_history(now, publish).await;
         let more_daily = self.load_daily_bars(now, publish).await;
         self.status.activity = None;

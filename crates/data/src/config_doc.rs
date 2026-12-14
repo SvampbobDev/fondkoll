@@ -223,6 +223,19 @@ impl ConfigDocument {
         self.doc["refresh_seconds"] = value(i64::try_from(s).unwrap_or(i64::MAX));
     }
 
+    /// Set the alert thresholds (percent); `None` turns one off.
+    pub fn set_alerts(&mut self, estimate_move: Option<f64>, nav_difference: Option<f64>) {
+        let t = self.table_mut("alerts");
+        for (key, v) in [("estimate_move", estimate_move), ("nav_difference", nav_difference)] {
+            match v {
+                Some(v) => t[key] = value(v),
+                None => {
+                    t.remove(key);
+                }
+            }
+        }
+    }
+
     /// Set the History tab's benchmark symbols; none removes the key.
     pub fn set_benchmarks(&mut self, symbols: &[String]) {
         if symbols.is_empty() {
@@ -412,6 +425,19 @@ valuation_point = "close 23:00 Europe/Stockholm"
         assert_eq!(cfg.funds[1].isin.as_str(), "SE0000538944");
         assert_eq!(cfg.funds[1].nav_currency, Some(Currency::SEK));
         assert_eq!(cfg.path.as_deref(), Some(d.path()));
+    }
+
+    #[test]
+    fn alerts_are_set_and_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        d.set_alerts(Some(2.0), None);
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.alerts.estimate_move, Some(2.0));
+        assert_eq!(cfg.alerts.nav_difference, None);
+        d.set_alerts(None, Some(1.5));
+        let cfg = d.config().unwrap();
+        assert_eq!((cfg.alerts.estimate_move, cfg.alerts.nav_difference), (None, Some(1.5)));
     }
 
     #[test]
