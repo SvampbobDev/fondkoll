@@ -77,7 +77,7 @@ accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling 
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
-| `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): USD rates of NAV and base currencies (`Engine::daily_symbols`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
+| `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
 
 ## The estimate
 
@@ -121,6 +121,7 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
   `config/markets.toml`; users extend them from `fondkoll.toml` or a `markets.toml` next to it.
 * `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing
   the result as a `Config`, writes atomically. Used by the settings window.
+* `benchmarks`: Yahoo symbols offered in the History tab (Settings → General).
 * `[update]`: `check` (default on) and `repo` (`DEFAULT_UPDATE_REPO`). Read once at start, not on reload.
 * Credentials (`[api]`) are `{ env = "...", value = "..." }`; the env var wins. Held as `Secret`, never logged.
   The SEC User-Agent must come from config/env only.
@@ -150,7 +151,7 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   (maths in `core/src/series.rs`: `Period`, `period_return`, `rebase`, `stats`), and past days' intraday curves
   against the published NAV (windows from `AccuracyView::windows`). Funds can be shown in their NAV currency or
   all in the base currency, converted at each day's close from the stored daily USD rates (`series::cross_rate`,
-  `series::convert`).
+  `series::convert`). Benchmarks (dashed) come from the same stored daily closes.
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, API keys). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.

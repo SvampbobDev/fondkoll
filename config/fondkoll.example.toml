@@ -20,6 +20,10 @@ base_currency = "SEK"
 # Seconds between live updates while a relevant market is open (minimum 10).
 refresh_seconds = 60
 
+# Yahoo symbols offered as benchmarks in the History tab, besides each fund's
+# proxies. Their daily closes are fetched once a day.
+# benchmarks = ["^OMX", "^GSPC"]
+
 # Credentials are read from the named environment variable first, then from
 # `value`. All are optional.
 [api]

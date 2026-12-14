@@ -213,6 +213,15 @@ impl ConfigDocument {
         self.doc["refresh_seconds"] = value(i64::try_from(s).unwrap_or(i64::MAX));
     }
 
+    /// Set the History tab's benchmark symbols; none removes the key.
+    pub fn set_benchmarks(&mut self, symbols: &[String]) {
+        if symbols.is_empty() {
+            self.doc.remove("benchmarks");
+        } else {
+            self.doc["benchmarks"] = value(array(symbols));
+        }
+    }
+
     /// Set `data_dir`, `holdings_dir` or `navs_dir`; empty removes it.
     pub fn set_dir(&mut self, key: &str, dir: &str) {
         let dir = dir.trim();
@@ -393,6 +402,21 @@ valuation_point = "close 23:00 Europe/Stockholm"
         assert_eq!(cfg.funds[1].isin.as_str(), "SE0000538944");
         assert_eq!(cfg.funds[1].nav_currency, Some(Currency::SEK));
         assert_eq!(cfg.path.as_deref(), Some(d.path()));
+    }
+
+    #[test]
+    fn benchmarks_are_set_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        d.set_benchmarks(&["^OMX".into(), "ACWI".into()]);
+        let cfg = d.save().unwrap();
+        let shown: Vec<String> = cfg.benchmarks.iter().map(ToString::to_string).collect();
+        assert_eq!(shown, ["^OMX", "ACWI"]);
+        // Still a top-level key, not inside the last table.
+        assert!(cfg.funds[0].ticker_overrides.len() == 1);
+        d.set_benchmarks(&[]);
+        assert!(d.config().unwrap().benchmarks.is_empty());
+        assert!(!d.text().contains("benchmarks"));
     }
 
     #[test]

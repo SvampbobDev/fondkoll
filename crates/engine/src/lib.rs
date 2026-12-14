@@ -26,7 +26,7 @@ pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
 pub use updater::{UpdateState, Updater};
 pub use view::{
     AccuracyView, ContributorView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Region,
-    ResidualView, Snapshot, ValuationWindow,
+    ResidualView, Snapshot, ValuationWindow, daily_currency_key,
 };
 
 /// Requests from the UI.

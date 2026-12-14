@@ -227,6 +227,10 @@ pub struct Config {
     /// Seconds between live updates while a relevant market is open.
     #[serde(default = "default_refresh")]
     pub refresh_seconds: u64,
+    /// Yahoo symbols offered as benchmarks in the History tab, besides each
+    /// fund's proxies.
+    #[serde(default)]
+    pub benchmarks: Vec<Symbol>,
     #[serde(default)]
     pub api: ApiConfig,
     #[serde(default)]

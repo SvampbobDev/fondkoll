@@ -382,6 +382,7 @@ impl Engine {
             .collect();
         Snapshot {
             funds,
+            benchmarks: self.cfg.benchmarks.iter().map(ToString::to_string).collect(),
             status: self.status.clone(),
         }
     }

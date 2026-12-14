@@ -13,6 +13,8 @@ use crate::accuracy::Tuning;
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub funds: Vec<FundView>,
+    /// Configured benchmark symbols for the History tab.
+    pub benchmarks: Vec<String>,
     pub status: EngineStatus,
 }
 
@@ -222,4 +224,10 @@ impl Region {
             _ => Region::Emerging,
         }
     }
+}
+
+/// `meta` key holding the currency of a symbol's stored daily closes (the
+/// History tab reads it to convert benchmarks).
+pub fn daily_currency_key(symbol: &fondkoll_core::Symbol) -> String {
+    format!("daily_ccy:{symbol}")
 }

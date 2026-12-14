@@ -104,6 +104,7 @@ struct Draft {
     doc: ConfigDocument,
     base_currency: String,
     refresh_seconds: u64,
+    benchmarks: String,
     data_dir: String,
     holdings_dir: String,
     navs_dir: String,
@@ -127,6 +128,12 @@ impl Draft {
         Ok(Draft {
             base_currency: cfg.base_currency.to_string(),
             refresh_seconds: cfg.refresh_seconds,
+            benchmarks: cfg
+                .benchmarks
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
             data_dir: dir(&cfg.data_dir),
             holdings_dir: dir(&cfg.holdings_dir),
             navs_dir: dir(&cfg.navs_dir),
@@ -160,6 +167,9 @@ impl Draft {
         }
         if self.refresh_seconds != was.refresh_seconds {
             doc.set_refresh_seconds(self.refresh_seconds);
+        }
+        if split(&self.benchmarks) != split(&was.benchmarks) {
+            doc.set_benchmarks(&split(&self.benchmarks));
         }
         for (key, now, before) in [
             ("data_dir", &self.data_dir, &was.data_dir),
@@ -609,6 +619,14 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
                     .suffix(" s"),
             )
             .on_hover_text("While a market the funds invest in is open");
+            ui.end_row();
+            ui.label("Benchmarks");
+            ui.add(
+                egui::TextEdit::singleline(&mut d.benchmarks)
+                    .hint_text("^OMX, ^GSPC")
+                    .desired_width(420.0),
+            )
+            .on_hover_text("Yahoo symbols to compare funds with in the History tab, besides each fund's proxies");
             ui.end_row();
             for (label, value, hint) in [
                 ("Data folder", &mut d.data_dir, default_data.clone()),

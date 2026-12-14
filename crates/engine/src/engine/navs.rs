@@ -1,6 +1,7 @@
 //! Official NAVs, the whole-fund proxy regression and the long NAV history.
 
 use super::*;
+use crate::view::daily_currency_key;
 
 impl Engine {
     pub(super) async fn update_navs(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
@@ -173,22 +174,35 @@ impl Engine {
         self.funds.iter().any(eligible)
     }
 
-    /// Symbols whose daily closes the history view needs: the US dollar
-    /// rates of every NAV currency that differs from the base currency, and
-    /// of the base currency.
+    /// Symbols whose daily closes the history view needs: benchmarks (each
+    /// fund's proxies and the configured ones) and, when any NAV or
+    /// benchmark currency differs from the base currency, the US dollar
+    /// rates of those currencies and of the base currency. A benchmark's
+    /// currency is known once its closes are stored.
     pub(super) fn daily_symbols(&self) -> BTreeSet<Symbol> {
         let base = self.cfg.base_currency;
-        let mut out = BTreeSet::new();
-        for f in &self.funds {
-            let c = f.spec.nav_currency;
-            if c != base {
-                out.extend(
-                    [c, base]
-                        .into_iter()
-                        .filter(|x| *x != Currency::USD)
-                        .map(|x| fx_symbol(Currency::USD, x)),
-                );
-            }
+        let benchmarks: BTreeSet<Symbol> = self
+            .funds
+            .iter()
+            .flat_map(|f| f.model.iter().flat_map(|m| m.symbols.clone()))
+            .chain(self.cfg.benchmarks.iter().cloned())
+            .collect();
+        let mut currencies: BTreeSet<Currency> = self.funds.iter().map(|f| f.spec.nav_currency).collect();
+        currencies.extend(
+            benchmarks
+                .iter()
+                .filter_map(|s| self.sources.store.meta(&daily_currency_key(s)).ok().flatten())
+                .filter_map(|c| c.parse::<Currency>().ok()),
+        );
+        let mut out = benchmarks;
+        if currencies.iter().any(|c| *c != base) {
+            out.extend(
+                currencies
+                    .into_iter()
+                    .chain([base])
+                    .filter(|x| *x != Currency::USD)
+                    .map(|x| fx_symbol(Currency::USD, x)),
+            );
         }
         out
     }
@@ -221,6 +235,14 @@ impl Engine {
             .await
         {
             Ok(mut h) if h.interval == Interval::D1 => {
+                if let Some(c) = h.currency
+                    && let Err(e) = self
+                        .sources
+                        .store
+                        .set_meta(&daily_currency_key(&symbol), &c.to_string())
+                {
+                    tracing::warn!("database: {e}");
+                }
                 // Today's bar is still moving; it is stored once the day is over.
                 h.bars.retain(|b| (b.ts + TimeDelta::hours(2)).date_naive() < today);
                 let stored = self.sources.store.put_bars(&h);
