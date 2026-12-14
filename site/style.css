@@ -1,0 +1,397 @@
+/* Fondkoll site. One family (Bahnschrift, Windows' DIN) in a few weights; no web fonts, so no third-party
+   requests. Colours: a cool winter paper, slate ink, and the app's green for an up move. */
+
+:root {
+  --paper: #eef2f5;
+  --ink: #15212e;
+  --muted: #566474;
+  --rule: #c8d1da;
+  --up: #17804a;
+  --blue: #1d4f91;
+  --blue-dark: #153b6d;
+  --face: Bahnschrift, "DIN Alternate", "DIN Next", Barlow, "Segoe UI", system-ui, sans-serif;
+  --measure: 66ch;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--face);
+  font-size: 1.125rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--blue);
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  color: var(--blue-dark);
+}
+
+:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* Names of buttons and screens in the app. Bahnschrift has no italic. */
+em {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.small {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.up {
+  color: var(--up);
+  font-weight: 600;
+}
+
+/* Page frame */
+
+.top,
+main,
+.bottom {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 22px;
+  padding-bottom: 22px;
+}
+
+.wordmark {
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 700;
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+
+.top nav {
+  display: flex;
+  gap: 24px;
+  font-size: 1rem;
+}
+
+main > section {
+  padding: 56px 0;
+  border-top: 1px solid var(--rule);
+}
+
+main > section.hero {
+  border-top: 0;
+  padding-top: 40px;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+h1 {
+  max-width: 14ch;
+  font-size: clamp(2.5rem, 6.4vw, 4.75rem);
+  line-height: 1.02;
+}
+
+h2 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin-bottom: 20px;
+}
+
+p {
+  max-width: var(--measure);
+  margin: 0 0 16px;
+}
+
+/* Hero */
+
+.lede {
+  margin-top: 24px;
+  font-size: 1.25rem;
+  color: var(--ink);
+}
+
+.get {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin: 28px 0 0;
+}
+
+.button {
+  display: inline-block;
+  padding: 13px 22px;
+  border-radius: 6px;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: var(--blue-dark);
+  color: #fff;
+}
+
+/* The example day: the memorable part of the page. The chart's x positions (0, 250, 500, 750 of 1000)
+   line up with the four columns of the list below it. */
+
+.day {
+  margin: 56px 0 0;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart .zero {
+  stroke: var(--rule);
+  stroke-width: 2;
+}
+
+.chart .estimate {
+  fill: none;
+  stroke: var(--up);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 1.8s cubic-bezier(0.4, 0, 0.2, 1) 0.2s forwards;
+}
+
+.chart .wait {
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-dasharray: 4 8;
+  opacity: 0;
+  animation: show 0.4s ease-out 2.1s forwards;
+}
+
+.chart .final {
+  fill: var(--up);
+  opacity: 0;
+  animation: show 0.3s ease-out 1.9s forwards;
+}
+
+.chart .published {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 3;
+  opacity: 0;
+  animation: show 0.3s ease-out 2.5s forwards;
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes show {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart .estimate,
+  .chart .wait,
+  .chart .final,
+  .chart .published {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  .chart .wait {
+    stroke-dasharray: 4 8;
+  }
+}
+
+.moments {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.moments li {
+  position: relative;
+  padding: 16px 24px 0 0;
+  border-top: 2px solid var(--ink);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+/* A tick where each moment sits on the time axis. */
+.moments li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -9px;
+  width: 2px;
+  height: 16px;
+  background: var(--ink);
+}
+
+.moments b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.day figcaption {
+  margin-top: 18px;
+}
+
+/* What you see */
+
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid #0d151d;
+  box-shadow: 0 28px 48px -28px rgba(21, 33, 46, 0.55);
+}
+
+.terms {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px 32px;
+  margin: 40px 0 32px;
+}
+
+.terms div {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.terms dt {
+  font-weight: 600;
+}
+
+.terms dd {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+/* Get started: a real sequence, so it is numbered. */
+
+.steps {
+  max-width: var(--measure);
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  padding: 0 0 20px 56px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -0.2em;
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--blue);
+}
+
+/* Footer */
+
+.bottom {
+  padding-top: 32px;
+  padding-bottom: 48px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.bottom p {
+  margin-bottom: 8px;
+}
+
+/* Narrow screens */
+
+@media (max-width: 760px) {
+  body {
+    font-size: 1.0625rem;
+  }
+
+  .top {
+    flex-wrap: wrap;
+  }
+
+  main > section {
+    padding: 40px 0;
+  }
+
+  .moments {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .moments li {
+    padding: 0 0 0 16px;
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+
+  .moments li::before {
+    display: none;
+  }
+
+  .terms {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 980px) {
+  .terms {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

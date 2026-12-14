@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fondkoll: today's fund move, before the NAV is out</title>
+  <meta name="description" content="A free Windows app that estimates how much your mutual funds have moved today, from their holdings, live prices and exchange rates.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="wordmark" href="./">Fondkoll</a>
+    <nav aria-label="Main">
+      <a href="https://github.com/SvampbobDev/fondkoll/blob/master/docs/USER_GUIDE.md">User guide</a>
+      <a href="https://github.com/SvampbobDev/fondkoll">Source code</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Today's fund move, before the NAV is out.</h1>
+      <p class="lede">
+        Fondkoll is a free Windows app that estimates how much your mutual funds have moved today. It prices each
+        fund's holdings with live market data and exchange rates, and checks itself against the official NAV when the
+        fund publishes it.
+      </p>
+      <p class="get">
+        <a class="button" href="https://github.com/SvampbobDev/fondkoll/releases/latest/download/fondkoll-windows-x86_64.exe">Download for Windows</a>
+        <span class="small">Free and open source. 64-bit Windows 10 or 11.</span>
+      </p>
+
+      <figure class="day" aria-labelledby="day-caption">
+        <svg class="chart" viewBox="0 0 1000 230" role="img"
+             aria-label="Example: an estimate that rises through the day to +1.42%, and a published NAV of +1.38%">
+          <line class="zero" x1="0" y1="190" x2="1000" y2="190"/>
+          <line class="wait" x1="500" y1="55" x2="750" y2="58"/>
+          <polyline class="estimate" pathLength="1" points="
+            0,190 23,190 47,182 70,176 94,186 117,170 141,160 164,166 188,148 211,140 234,152 258,130
+            281,124 305,118 328,128 352,104 375,96 398,108 422,88 445,80 469,70 488,62 500,55"/>
+          <circle class="final" cx="500" cy="55" r="7"/>
+          <circle class="published" cx="750" cy="58" r="7"/>
+        </svg>
+        <ol class="moments">
+          <li>
+            <b>Mon 16:00</b>
+            The fund values its holdings. Fondkoll's estimate starts from zero.
+          </li>
+          <li>
+            <b>Tuesday</b>
+            While the markets are open, every holding is priced each minute and the moves are added up.
+          </li>
+          <li>
+            <b>Tue 16:00</b>
+            <span class="up">+1.42%</span> is recorded as the final estimate.
+          </li>
+          <li>
+            <b>Tue evening</b>
+            The fund publishes <span class="up">+1.38%</span>. The difference tunes later estimates.
+          </li>
+        </ol>
+        <figcaption id="day-caption" class="small">An example day for a fund valued at 16:00.</figcaption>
+      </figure>
+    </section>
+
+    <section class="see">
+      <h2>What you see</h2>
+      <a href="screenshot.png"><img class="shot" src="screenshot.png" width="1202" height="852"
+           alt="The Fondkoll window: an overview of three funds with their estimates, and the detail of one fund with today's chart and its top contributors."></a>
+      <dl class="terms">
+        <div>
+          <dt>Estimate</dt>
+          <dd>Today's move in your own currency, split into what share prices and exchange rates contributed.</dd>
+        </div>
+        <div>
+          <dt>Coverage and confidence</dt>
+          <dd>How much of the fund has a known price right now, and how far to trust the number.</dd>
+        </div>
+        <div>
+          <dt>Typical error</dt>
+          <dd>How far the estimates have been from the published NAVs lately.</dd>
+        </div>
+        <div>
+          <dt>Top contributors</dt>
+          <dd>The holdings that moved the fund most today, and every holding's price signal.</dd>
+        </div>
+        <div>
+          <dt>History</dt>
+          <dd>NAV charts from one month to ten years, compared with your other funds and with indexes.</dd>
+        </div>
+        <div>
+          <dt>Alerts</dt>
+          <dd>A desktop notification when a fund moves more than you set, or a NAV comes out far from the estimate.</dd>
+        </div>
+      </dl>
+      <p>
+        The <a href="https://github.com/SvampbobDev/fondkoll/blob/master/docs/USER_GUIDE.md">user guide</a> explains
+        every number, chart and setting.
+      </p>
+    </section>
+
+    <section class="sources">
+      <h2>Where the data comes from</h2>
+      <p>
+        Holdings come from Finansinspektionen's quarterly filings for Swedish funds, SEC filings and iShares for US
+        funds, Avanza, or your own files. Prices and exchange rates come from Yahoo Finance, and NAVs from Avanza,
+        Yahoo or your own files. A fund without published holdings is estimated from how it has followed index funds
+        in the past.
+      </p>
+      <p>
+        Everything runs on your own computer. There is no account, and your funds and history stay in a local file.
+      </p>
+    </section>
+
+    <section class="start">
+      <h2>Get started</h2>
+      <ol class="steps">
+        <li>
+          <a href="https://github.com/SvampbobDev/fondkoll/releases/latest/download/fondkoll-windows-x86_64.exe">Download the program</a>
+          and run it. There is nothing to install. The program is not signed, so Windows may warn about it: choose
+          <em>More info</em>, then <em>Run anyway</em>.
+        </li>
+        <li>Open <em>Settings</em>, search for a fund by name or ISIN, and click <em>Save and apply</em>.</li>
+        <li>
+          The first estimate appears within a few minutes, once the holdings have been matched to market prices.
+          From then on it updates every minute while the markets are open.
+        </li>
+      </ol>
+      <p class="small">
+        Fondkoll checks for new versions once a day and installs one when you click <em>Update</em>.
+        <a href="https://github.com/SvampbobDev/fondkoll/releases">All releases</a>
+      </p>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <p>
+      Fondkoll's figures are estimates, not the funds' official values, and are not investment advice. Yahoo Finance
+      and Avanza data come from unofficial sources that can change or stop working.
+    </p>
+    <p>
+      MIT licence. <a href="https://github.com/SvampbobDev/fondkoll">Source code on GitHub</a>
+    </p>
+  </footer>
+</body>
+</html>

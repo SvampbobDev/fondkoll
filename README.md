@@ -2,6 +2,8 @@
 
 A desktop app that estimates how much a mutual fund has moved today, before the fund publishes its NAV.
 
+Website: https://svampbobdev.github.io/fondkoll/
+
 It reads each fund's holdings, prices them with live market data and exchange rates, and adds up the move since the
 fund's last valuation. When the official NAV comes out, it compares the two and uses the difference to tune later
 estimates.
@@ -55,6 +57,9 @@ cargo test --workspace
 
 Publish a release on GitHub with a tag like `v0.2.0`. The [Release workflow](.github/workflows/release.yml) builds that
 version, runs the tests and attaches the program to the release. Installed copies then offer the update.
+
+The website is plain HTML and CSS in [site/](site/). The [Pages workflow](.github/workflows/pages.yml) publishes it
+whenever it changes on `master`.
 
 ## Disclaimer
 
