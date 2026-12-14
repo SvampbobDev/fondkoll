@@ -46,7 +46,7 @@ use fondkoll_data::{Quote, avanza::AvanzaClient};
 
 use crate::accuracy::{self, Tuning};
 use crate::fund::{FundState, ProxyModel, RESOLVE_CHUNK, Tables};
-use crate::model::{self, MIN_MODEL_R2, ModelContext};
+use crate::model::{self, FxFix, MIN_MODEL_R2, ModelContext};
 use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
 use crate::view::{
     AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationWindow,
@@ -80,6 +80,10 @@ const AFTER_CLOSE_GRACE: TimeDelta = TimeDelta::minutes(20);
 /// Saved reference prices are kept this long.
 const REFERENCE_RETENTION: TimeDelta = TimeDelta::days(14);
 /// Longest sleep while nothing is open.
+/// How long after an FX fixing its 5-minute bar is asked for.
+const FX_FIX_DELAY: TimeDelta = TimeDelta::minutes(6);
+/// Wait between attempts to fetch FX at fixings.
+const FX_FIX_RETRY: TimeDelta = TimeDelta::minutes(5);
 const MAX_IDLE: TimeDelta = TimeDelta::minutes(15);
 const MAX_ERRORS: usize = 8;
 
@@ -202,6 +206,9 @@ pub struct Engine {
     references: HashMap<DateTime<Utc>, ReferenceData>,
     /// Fund ISINs no holdings source covered, and when that was found.
     no_underlying: HashMap<Isin, DateTime<Utc>>,
+    /// FX at the fixing instants of funds that convert at one.
+    fx_fixes: HashMap<DateTime<Utc>, FxSnapshot>,
+    fx_fixes_tried: Option<DateTime<Utc>>,
     /// Symbols whose daily closes were brought up to date, and on which day.
     daily_checked: HashMap<Symbol, NaiveDate>,
     status: EngineStatus,
@@ -236,6 +243,8 @@ impl Engine {
             fx_now: FxSnapshot::new(Currency::USD),
             references: HashMap::new(),
             no_underlying: HashMap::new(),
+            fx_fixes: HashMap::new(),
+            fx_fixes_tried: None,
             daily_checked: HashMap::new(),
             status: EngineStatus::default(),
         }
@@ -266,6 +275,7 @@ impl Engine {
         self.update_navs(now, publish).await;
         self.fit_models(now, publish).await;
         self.update_references(now, publish).await;
+        self.update_fx_fixes(now).await;
         self.poll_prices(now, publish).await;
         self.backfill(now, publish).await;
         self.record_finals(now, publish).await;

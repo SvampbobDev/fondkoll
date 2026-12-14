@@ -537,6 +537,17 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
                         .desired_width(200.0),
                 );
                 ui.end_row();
+                ui.label("FX fixing");
+                ui.add(
+                    egui::TextEdit::singleline(&mut ed.entry.fx_fixing)
+                        .hint_text("at the valuation point, e.g. 16:00 Europe/London")
+                        .desired_width(260.0),
+                )
+                .on_hover_text(
+                    "When the fund converts foreign holdings to its NAV currency, if it uses a daily FX fixing \
+                     such as the WM/Reuters 16:00 London rate",
+                );
+                ui.end_row();
                 ui.label("Holdings sources");
                 order_field(ui, &mut ed.default_holdings, &mut ed.holdings);
                 ui.end_row();

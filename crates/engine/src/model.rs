@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, Utc};
 use fondkoll_core::currency::fx_return;
 use fondkoll_core::{
-    AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, Holding,
-    PriceSignal, ResidualSignal, SignalStatus, Symbol,
+    AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, FxSnapshot,
+    Holding, PriceSignal, ResidualSignal, SignalStatus, Symbol,
 };
 use fondkoll_data::{CountryProxies, IntradayPoint, MarketCalendar, ResidualPart};
 
@@ -46,6 +46,32 @@ pub struct ModelContext<'a> {
     pub proxies: &'a CountryProxies,
     /// Trading hours, to tell a closed market from a missing price.
     pub calendar: &'a dyn MarketCalendar,
+    /// FX at the fund's fixing, for funds that convert at one.
+    pub fx_fix: Option<FxFix<'a>>,
+}
+
+/// FX rates at a fund's fixings: the last one at or before `R` replaces
+/// the reference FX, and the next one, once it has passed, the current FX.
+#[derive(Debug, Clone, Copy)]
+pub struct FxFix<'a> {
+    pub start: &'a FxSnapshot,
+    pub end: Option<(DateTime<Utc>, &'a FxSnapshot)>,
+}
+
+/// Prices from `inner` with FX from a fixing.
+struct FixedFx<'a> {
+    inner: &'a dyn PriceView,
+    fx: &'a FxSnapshot,
+}
+
+impl PriceView for FixedFx<'_> {
+    fn observe(&self, symbol: &Symbol) -> Option<pricing::Observation> {
+        self.inner.observe(symbol)
+    }
+
+    fn fx(&self) -> &FxSnapshot {
+        self.fx
+    }
 }
 
 /// A signal and the symbol it came from.
@@ -133,7 +159,13 @@ impl ModelContext<'_> {
         if self.fund.spec.hedged {
             return 0.0;
         }
-        fx_return(&self.reference.fx, prices.fx(), ccy, self.fund.nav_currency()).unwrap_or(0.0)
+        fx_return(self.fx_start(), prices.fx(), ccy, self.fund.nav_currency()).unwrap_or(0.0)
+    }
+
+    /// FX the returns are measured from: the fixing at or before `R`, or the
+    /// reference FX.
+    fn fx_start(&self) -> &FxSnapshot {
+        self.fx_fix.map_or(&self.reference.fx, |f| f.start)
     }
 
     /// The whole-fund regression's prediction, if a usable model exists.
@@ -229,6 +261,15 @@ impl ModelContext<'_> {
     /// The estimate at `at` from `prices`. `Ok(None)` while there is nothing
     /// to estimate from yet.
     pub fn estimate(&self, prices: &dyn PriceView, at: DateTime<Utc>) -> Result<Option<EstimateView>, String> {
+        // After the fund's next fixing, its FX no longer moves.
+        let fixed;
+        let prices: &dyn PriceView = match self.fx_fix.and_then(|f| f.end).filter(|(t, _)| *t <= at) {
+            Some((_, fx)) => {
+                fixed = FixedFx { inner: prices, fx };
+                &fixed
+            }
+            None => prices,
+        };
         let f = self.fund;
         let empty = Vec::new();
         let holdings: &[Holding] = f.snapshot.as_ref().map_or(&empty, |s| &s.holdings);
@@ -291,7 +332,7 @@ impl ModelContext<'_> {
             holdings,
             signals: &signals,
             weights: None,
-            fx_reference: &self.reference.fx,
+            fx_reference: self.fx_start(),
             fx_now: prices.fx(),
             residual: residual.as_ref().map(|(r, ..)| *r),
         };
@@ -534,6 +575,7 @@ mod tests {
             let proxies = self.cfg.country_proxies();
             let calendar = TomlCalendar::bundled();
             let ctx = ModelContext {
+                fx_fix: None,
                 fund: &self.fund,
                 reference: &self.reference,
                 r: t(R),
@@ -547,6 +589,50 @@ mod tests {
             };
             ctx.estimate(&prices, t(at)).unwrap().unwrap()
         }
+    }
+
+    #[test]
+    fn fx_stops_moving_at_the_funds_fixing() {
+        let mut fx = Fixture::new();
+        // Prices flat since R; SEK 1% weaker against USD and JPY now.
+        for (s, p, c) in [
+            ("A.ST", 100.0, Currency::SEK),
+            ("7203.T", 2000.0, Currency::JPY),
+            ("TM", 200.0, Currency::USD),
+            ("NIY=F", 50_000.0, Currency::JPY),
+            ("EWJ", 70.0, Currency::USD),
+            ("ACWI", 100.0, Currency::USD),
+        ] {
+            fx.quote(s, p, c, "2026-12-11T19:58:00Z");
+        }
+        fx.fx.set_pair(Currency::USD, Currency::SEK, 10.1);
+        // At the fixing (16:00 London) SEK was only 0.5% weaker.
+        let mut at_fix = fx.reference.fx.clone();
+        at_fix.set_pair(Currency::USD, Currency::SEK, 10.05);
+        let fixing = t("2026-12-11T16:00:00Z");
+        let proxies = fx.cfg.country_proxies();
+        let calendar = TomlCalendar::bundled();
+        let ctx = ModelContext {
+            fx_fix: Some(FxFix {
+                start: &fx.reference.fx,
+                end: Some((fixing, &at_fix)),
+            }),
+            fund: &fx.fund,
+            reference: &fx.reference,
+            r: t(R),
+            base_currency: Currency::SEK,
+            proxies: &proxies,
+            calendar: &calendar,
+        };
+        let prices = LivePrices {
+            quotes: &fx.quotes,
+            fx: &fx.fx,
+        };
+        let before = ctx.estimate(&prices, t("2026-12-11T15:30:00Z")).unwrap().unwrap();
+        let after = ctx.estimate(&prices, t("2026-12-11T20:00:00Z")).unwrap().unwrap();
+        // 60% of the fund is outside Sweden: +0.6% at live FX, +0.3% at the fixing.
+        assert!((before.nav_return - 0.006).abs() < 1e-9, "{}", before.nav_return);
+        assert!((after.nav_return - 0.003).abs() < 1e-9, "{}", after.nav_return);
     }
 
     fn status_of(e: &EstimateView, s: SignalStatus) -> f64 {

@@ -27,4 +27,4 @@ pub use holding::{AssetClass, Holding, HoldingsSnapshot, SourceKind};
 pub use ids::{Cusip, Figi, Isin, SecurityId, Sedol, Symbol};
 pub use regression::{LinearModel, RegressionOptions};
 pub use signal::{PriceSignal, SignalStatus};
-pub use valuation::ValuationPoint;
+pub use valuation::{FxFixing, ValuationPoint};

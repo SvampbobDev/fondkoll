@@ -17,6 +17,12 @@ impl Engine {
         let Some(reference) = self.references.get(&r) else {
             return Ok(None);
         };
+        // Without FX at the last fixing the estimate falls back to FX at R.
+        let fx_fix = f.cfg.fx_fixing.and_then(|fix| {
+            let start = self.fx_fixes.get(&fix.at_or_before(r)?)?;
+            let end = fix.after(r).and_then(|e| self.fx_fixes.get(&e).map(|fx| (e, fx)));
+            Some(FxFix { start, end })
+        });
         Ok(Some(ModelContext {
             fund: f,
             reference,
@@ -24,6 +30,7 @@ impl Engine {
             base_currency: self.cfg.base_currency,
             proxies: &self.tables.proxies,
             calendar: &*self.sources.calendar,
+            fx_fix,
         }))
     }
 

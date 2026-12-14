@@ -151,6 +151,69 @@ impl fmt::Display for ValuationPoint {
     }
 }
 
+/// When a fund converts foreign holdings to its NAV currency, if not at the
+/// valuation instant: a daily FX fixing such as the WM/Reuters 16:00 London
+/// rate (`"16:00 Europe/London"`), published on weekdays. The fund's FX
+/// return is then the change between two fixings, not between two
+/// valuation instants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FxFixing(ValuationPoint);
+
+impl FxFixing {
+    fn weekday(d: NaiveDate) -> bool {
+        use chrono::Datelike;
+        d.weekday().num_days_from_monday() < 5
+    }
+
+    /// The last fixing at or before `t`.
+    pub fn at_or_before(&self, t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.0
+            .last_valuation_at_or_before(t, Self::weekday)
+            .map(|d| self.0.instant_on(d))
+    }
+
+    /// The first fixing after `t`.
+    pub fn after(&self, t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.0
+            .next_valuation_after(t, Self::weekday)
+            .map(|d| self.0.instant_on(d))
+    }
+}
+
+impl FromStr for FxFixing {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.parse::<ValuationPoint>()? {
+            v @ ValuationPoint::Snapshot { .. } => Ok(FxFixing(v)),
+            ValuationPoint::MarketCloses { .. } => Err(CoreError::InvalidValuationPoint {
+                value: s.to_owned(),
+                reason: "an FX fixing is a time of day, e.g. '16:00 Europe/London'".to_owned(),
+            }),
+        }
+    }
+}
+
+impl TryFrom<String> for FxFixing {
+    type Error = CoreError;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl From<FxFixing> for String {
+    fn from(f: FxFixing) -> Self {
+        f.0.to_string()
+    }
+}
+
+impl fmt::Display for FxFixing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +221,19 @@ mod tests {
 
     fn weekday(d: NaiveDate) -> bool {
         !matches!(d.weekday(), Weekday::Sat | Weekday::Sun)
+    }
+
+    #[test]
+    fn fx_fixings_on_weekdays() {
+        let f: FxFixing = "16:00 Europe/London".parse().unwrap();
+        // Friday 12 Dec 2026, 23:00 Stockholm: the day's fixing was at 16:00 GMT.
+        let r = utc("2026-12-11T22:00:00Z");
+        assert_eq!(f.at_or_before(r), Some(utc("2026-12-11T16:00:00Z")));
+        // The next one is on Monday, not over the weekend.
+        assert_eq!(f.after(r), Some(utc("2026-12-14T16:00:00Z")));
+        // Summer time: 16:00 BST is 15:00 UTC.
+        assert_eq!(f.after(utc("2026-06-01T00:00:00Z")), Some(utc("2026-06-01T15:00:00Z")));
+        assert!("close 16:00 Europe/London".parse::<FxFixing>().is_err());
     }
 
     fn utc(s: &str) -> DateTime<Utc> {

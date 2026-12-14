@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use fondkoll_core::{CountryCode, Currency, FundSpec, Isin, SecurityId, Symbol, ValuationPoint};
+use fondkoll_core::{CountryCode, Currency, FundSpec, FxFixing, Isin, SecurityId, Symbol, ValuationPoint};
 use serde::Deserialize;
 
 use crate::error::{DataError, Result};
@@ -160,6 +160,9 @@ pub struct FundConfig {
     pub hedged: bool,
     /// See [`ValuationPoint`]; default `"16:00 Europe/Stockholm"`.
     pub valuation_point: Option<ValuationPoint>,
+    /// FX fixing the fund converts foreign holdings at, e.g.
+    /// `"16:00 Europe/London"`; default: FX at the valuation instant.
+    pub fx_fixing: Option<FxFixing>,
     /// Exchange (MIC) whose trading days are the fund's valuation days.
     /// Default: the exchange in the valuation point's time zone, e.g. XSTO
     /// for Europe/Stockholm; plain weekdays if there is none.

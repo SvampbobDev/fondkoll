@@ -184,6 +184,16 @@ impl Engine {
                 if reference.prices.values().all(Option::is_none) {
                     continue;
                 }
+                // FX at the fund's fixings, from the same bars.
+                let fixes = f.cfg.fx_fixing.and_then(|fix| {
+                    let start = fix.at_or_before(prev)?;
+                    let end = fix.after(prev)?;
+                    Some((
+                        HistoricalPrices::new(bars, start, &currencies).fx,
+                        end,
+                        HistoricalPrices::new(bars, end, &currencies).fx,
+                    ))
+                });
                 let ctx = ModelContext {
                     fund: f,
                     reference: &reference,
@@ -191,6 +201,10 @@ impl Engine {
                     base_currency: self.cfg.base_currency,
                     proxies: &self.tables.proxies,
                     calendar: &*self.sources.calendar,
+                    fx_fix: fixes.as_ref().map(|(start, end, end_fx)| FxFix {
+                        start,
+                        end: Some((*end, end_fx)),
+                    }),
                 };
                 // The day's curve: an estimate at each bar end of the fund's
                 // own listings.

@@ -91,12 +91,15 @@ market's last close before that time); parsing and instant maths are in `core/sr
    market is closed (`Proxy`, from `config/proxies.toml`) → `Closed` (flat, and known to be: the market's
    calendar shows no session since `R`) → `Stale` (flat, though the market has traded) → `Untracked` (no listing).
 2. **Sum** (`core/src/estimate.rs`, `Estimate::compute`). Contribution = `w · ((1+r)(1+fx) − 1)`; hedged share
-   classes drop the FX term. Coverage = weight with a `Live`/`AltListing`/`Proxy`/`Cash`/`Closed` signal.
+   classes drop the FX term. A fund with `fx_fixing` (`core::FxFixing`, e.g. WM/Reuters `16:00 Europe/London`) measures
+   `fx` from the last fixing at or before `R`, and stops at the next fixing once it has passed (`model::FxFix`; live
+   rates from `Engine::update_fx_fixes`, replays from their bars). Coverage = weight with a `Live`/`AltListing`/`Proxy`/`Cash`/`Closed` signal.
 3. **Residual**. Untracked holdings plus the undisclosed weight are modelled by the fund regression when its R² is
    good enough, otherwise by country proxies weighted by the residual's country mix.
 4. **Tuning** (`engine/src/accuracy.rs`, `Tuning::from_finals`), from past finals vs. NAVs:
-   * `scale`: fund-wide multiplier on the estimate (Bayesian slope, prior 1).
-   * `residual_beta`: multiplier on the modelled part.
+   * `scale`: fund-wide multiplier on the estimate (Bayesian slope, prior 1). Mostly corrects holdings that have
+     drifted since the filing, so recent days weigh more (half-life `TE_HALF_LIFE`).
+   * `residual_beta`: multiplier on the modelled part, weighted the same way.
    * `tracking_error`: EWMA RMSE of the error; drives the "typical error" band.
    * `daily_volatility`: EWMA RMS of the published returns on the same days. `relative_error()` = tracking error ÷
      volatility drives confidence, so a volatile fund is not marked down for errors that are small next to its moves.

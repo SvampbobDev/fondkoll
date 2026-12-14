@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fondkoll_core::{Currency, Isin, ValuationPoint};
+use fondkoll_core::{Currency, FxFixing, Isin, ValuationPoint};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
 use crate::config::{Config, FILE_NAME, FundConfig};
@@ -65,6 +65,8 @@ pub struct FundEntry {
     pub nav_currency: String,
     pub valuation_point: String,
     pub calendar: String,
+    /// FX fixing, e.g. `16:00 Europe/London`; empty: FX at the valuation point.
+    pub fx_fixing: String,
     pub hedged: bool,
     /// Holdings sources in order; `None` uses `[defaults]`.
     pub holdings: Option<Vec<String>>,
@@ -82,6 +84,7 @@ impl FundEntry {
             nav_currency: f.nav_currency.map(|c| c.to_string()).unwrap_or_default(),
             valuation_point: f.valuation_point.map(|v| v.to_string()).unwrap_or_default(),
             calendar: f.calendar.clone().unwrap_or_default(),
+            fx_fixing: f.fx_fixing.map(|x| x.to_string()).unwrap_or_default(),
             hedged: f.hedged,
             holdings: f.holdings.clone(),
             nav: f.nav.clone(),
@@ -108,6 +111,12 @@ impl FundEntry {
                 .parse::<ValuationPoint>()
                 .map_err(|e| format!("valuation point: {e}"))?;
         }
+        if !self.fx_fixing.trim().is_empty() {
+            self.fx_fixing
+                .trim()
+                .parse::<FxFixing>()
+                .map_err(|e| format!("FX fixing: {e}"))?;
+        }
         Ok(())
     }
 
@@ -127,6 +136,7 @@ impl FundEntry {
         set_str(t, "nav_currency", &self.nav_currency.trim().to_uppercase());
         set_str(t, "valuation_point", &self.valuation_point);
         set_str(t, "calendar", &self.calendar.trim().to_uppercase());
+        set_str(t, "fx_fixing", &self.fx_fixing);
         if self.hedged {
             t["hedged"] = value(true);
         } else {

@@ -147,56 +147,78 @@ fn shrunk_slope(sxx: f64, sxy: f64, noise: f64, sd: f64, range: (f64, f64)) -> f
     ((sxy + prior) / (sxx + prior)).clamp(range.0, range.1)
 }
 
-/// Factor on the whole estimate: actual returns regressed on the unscaled
-/// estimates through the origin, with prior scale ~ N(1, SCALE_PRIOR_SD²)
-/// and the regression's residuals as noise.
-fn fit_scale(days: &[(&FinalEstimate, f64)]) -> f64 {
-    let xy: Vec<(f64, f64)> = days
-        .iter()
-        .map(|(f, a)| (f.unscaled(), *a))
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
-        .collect();
-    let n = xy.len();
-    if n < MIN_SCALE_DAYS {
+/// Weight of each of `n` days (oldest first) for the scale and residual
+/// beta: halves every [`TE_HALF_LIFE`] days back. Holdings drift away from
+/// the last filing, so recent days say more about today's correction.
+fn recency_weights(n: usize) -> Vec<f64> {
+    let decay = 0.5_f64.powf(1.0 / TE_HALF_LIFE);
+    (0..n).map(|i| decay.powi((n - 1 - i) as i32)).collect()
+}
+
+/// Weighted slope through the origin of `y` on `x`, shrunk towards 1:
+/// prior ~ N(1, sd²) with `noise` (per-day variance) as noise. Weights
+/// below 1 count as fractions of a day, so the prior weighs relatively more
+/// when the recent history is short.
+fn weighted_shrunk_slope(xyw: &[(f64, f64, f64)], noise: f64, sd: f64, range: (f64, f64)) -> f64 {
+    let sxx: f64 = xyw.iter().map(|(x, _, w)| w * x * x).sum();
+    let sxy: f64 = xyw.iter().map(|(x, y, w)| w * x * y).sum();
+    if sxx <= 0.0 {
         return 1.0;
     }
-    let sxx: f64 = xy.iter().map(|(x, _)| x * x).sum();
-    let sxy: f64 = xy.iter().map(|(x, y)| x * y).sum();
+    shrunk_slope(sxx, sxy, noise, sd, range)
+}
+
+/// Factor on the whole estimate: actual returns regressed on the unscaled
+/// estimates through the origin, recent days weighted more, with prior
+/// scale ~ N(1, SCALE_PRIOR_SD²) and the regression's residuals as noise.
+fn fit_scale(days: &[(&FinalEstimate, f64)]) -> f64 {
+    let w = recency_weights(days.len());
+    let xyw: Vec<(f64, f64, f64)> = days
+        .iter()
+        .zip(w)
+        .map(|((f, a), w)| (f.unscaled(), *a, w))
+        .filter(|(x, y, _)| x.is_finite() && y.is_finite())
+        .collect();
+    if xyw.len() < MIN_SCALE_DAYS {
+        return 1.0;
+    }
+    let sxx: f64 = xyw.iter().map(|(x, _, w)| w * x * x).sum();
+    let sxy: f64 = xyw.iter().map(|(x, y, w)| w * x * y).sum();
     if sxx <= 0.0 {
         return 1.0;
     }
     let ols = sxy / sxx;
-    // n − 1 degrees of freedom: one slope was fitted.
-    let noise = xy.iter().map(|(x, y)| (y - ols * x).powi(2)).sum::<f64>() / (n - 1) as f64;
-    shrunk_slope(sxx, sxy, noise, SCALE_PRIOR_SD, SCALE_RANGE)
+    // Weighted mean squared residual; one slope was fitted.
+    let sw: f64 = xyw.iter().map(|(_, _, w)| w).sum();
+    let n = xyw.len() as f64;
+    let noise = xyw.iter().map(|(x, y, w)| w * (y - ols * x).powi(2)).sum::<f64>() / sw * n / (n - 1.0);
+    weighted_shrunk_slope(&xyw, noise, SCALE_PRIOR_SD, SCALE_RANGE)
 }
 
 /// Factor on the modelled part: what it should have contributed (actual,
 /// with the fund-wide `scale` taken out, minus the priced part) regressed on
-/// what the raw model said, with prior beta ~ N(1, BETA_PRIOR_SD²) and the
-/// mean squared estimate error as noise.
+/// what the raw model said, recent days weighted more, with prior beta
+/// ~ N(1, BETA_PRIOR_SD²) and the mean squared estimate error as noise.
 fn residual_beta(days: &[(&FinalEstimate, f64)], scale: f64) -> f64 {
-    let xy: Vec<(f64, f64)> = days
+    let w = recency_weights(days.len());
+    let xyw: Vec<(f64, f64, f64)> = days
         .iter()
-        .filter(|(f, _)| f.residual.weight >= MIN_RESIDUAL_WEIGHT)
-        .map(|(f, a)| (f.residual.weight * f.residual.raw_return, a / scale - f.priced()))
-        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .zip(&w)
+        .filter(|((f, _), _)| f.residual.weight >= MIN_RESIDUAL_WEIGHT)
+        .map(|((f, a), w)| (f.residual.weight * f.residual.raw_return, a / scale - f.priced(), *w))
+        .filter(|(x, y, _)| x.is_finite() && y.is_finite())
         .collect();
-    let n = xy.len();
-    if n < MIN_BETA_DAYS {
+    if xyw.len() < MIN_BETA_DAYS {
         return 1.0;
     }
-    let sxx: f64 = xy.iter().map(|(x, _)| x * x).sum();
-    let sxy: f64 = xy.iter().map(|(x, y)| x * y).sum();
-    if sxx <= 0.0 {
-        return 1.0;
-    }
+    let sw: f64 = w.iter().sum();
     let noise = days
         .iter()
-        .map(|(f, a)| (f.unscaled() - a / scale).powi(2))
+        .zip(&w)
+        .map(|((f, a), w)| w * (f.unscaled() - a / scale).powi(2))
         .sum::<f64>()
-        / days.len() as f64;
-    shrunk_slope(sxx, sxy, noise, BETA_PRIOR_SD, BETA_RANGE)
+        / sw;
+    weighted_shrunk_slope(&xyw, noise, BETA_PRIOR_SD, BETA_RANGE)
 }
 
 /// Rows to store once NAVs are known: each pending final estimate whose
@@ -311,6 +333,26 @@ mod tests {
             scale: 1.0,
             no_nav: false,
         }
+    }
+
+    #[test]
+    fn scale_follows_recent_days() {
+        // Holdings drift: the first 40 days match the estimate, the last 20
+        // move 0.8 times as much.
+        let finals: Vec<FinalEstimate> = (0..60)
+            .map(|i| {
+                let est = if i % 2 == 0 { 0.012 } else { -0.01 } * (1.0 + f64::from(i % 7) / 10.0);
+                let actual = if i < 40 { est } else { 0.8 * est };
+                let mut f = fin(i, est, 0.0, Some(actual));
+                f.residual.weight = 0.0;
+                f
+            })
+            .collect();
+        let scale = Tuning::from_finals(&finals).scale;
+        // Unweighted the 60 days give 0.93; weighted, the last 20 days carry
+        // about 60% of the weight: 0.88.
+        assert!(scale < 0.9, "scale {scale}");
+        assert!(scale > 0.78, "scale {scale}");
     }
 
     #[test]

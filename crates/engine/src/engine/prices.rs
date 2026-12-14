@@ -111,6 +111,59 @@ impl Engine {
         out
     }
 
+    /// FX at the fixings of funds that convert at one (`fx_fixing`): the
+    /// last fixing at or before each fund's `R`, and the next one once it
+    /// has passed. Read from 5-minute FX bars, at most every `FX_FIX_RETRY`.
+    pub(super) async fn update_fx_fixes(&mut self, now: DateTime<Utc>) {
+        let mut wanted: BTreeMap<DateTime<Utc>, HashSet<Currency>> = BTreeMap::new();
+        for f in &self.funds {
+            let Some(fix) = f.cfg.fx_fixing else { continue };
+            let (Some(r), _) = f.valuation_window(&self.sources.calendar, now) else {
+                continue;
+            };
+            let currencies = self.fund_currencies(f);
+            let instants = [fix.at_or_before(r), fix.after(r).filter(|e| *e + FX_FIX_DELAY <= now)];
+            for t in instants.into_iter().flatten() {
+                wanted.entry(t).or_default().extend(currencies.iter().copied());
+            }
+        }
+        self.fx_fixes.retain(|t, _| wanted.contains_key(t));
+        let missing: Vec<(DateTime<Utc>, HashSet<Currency>)> = wanted
+            .into_iter()
+            .filter(|(t, cs)| {
+                !self
+                    .fx_fixes
+                    .get(t)
+                    .is_some_and(|fx| cs.iter().all(|c| fx.contains(*c)))
+            })
+            .collect();
+        let Some(oldest) = missing.first().map(|(t, _)| *t) else {
+            return;
+        };
+        if self.fx_fixes_tried.is_some_and(|t| now - t < FX_FIX_RETRY) {
+            return;
+        }
+        self.fx_fixes_tried = Some(now);
+        let currencies: HashSet<Currency> = missing.iter().flat_map(|(_, cs)| cs.iter().copied()).collect();
+        let symbols: Vec<Symbol> = currencies
+            .iter()
+            .filter(|c| **c != Currency::USD)
+            .map(|c| fx_symbol(Currency::USD, *c))
+            .collect();
+        let days = u32::try_from((now - oldest).num_days() + 2).unwrap_or(u32::MAX);
+        match self.sources.quotes.recent(&symbols, days, Interval::M5).await {
+            Ok(hs) => {
+                let bars: HashMap<Symbol, PriceHistory> = hs.into_iter().map(|h| (h.symbol.clone(), h)).collect();
+                for (t, cs) in missing {
+                    let fx = HistoricalPrices::new(&bars, t, &cs).fx;
+                    tracing::debug!(at = %t, "FX at fixing");
+                    self.fx_fixes.insert(t, fx);
+                }
+            }
+            Err(e) => tracing::warn!("FX at fixings: {e}"),
+        }
+    }
+
     // ---------------------------------------------------------------- live prices
 
     pub(super) fn should_poll(&self, symbol: &Symbol, mic: Option<&str>, now: DateTime<Utc>) -> bool {

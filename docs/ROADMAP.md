@@ -16,11 +16,10 @@ Follow-ups:
 
 * **Find the valuation point automatically — M.** Score candidate valuation points (`16:00 <tz>`,
   `close 23:00 <tz>`, the US close) on the replayed history and suggest the best fit in the UI. This automates the
-  manual test that showed "close 23:00" fits Robur Technology (R² 0.66) where "16:00" gave R² 0.00.
+  manual test that showed "close 23:00" fits Robur Technology (R² 0.66) where "16:00" gave R² 0.00. Score
+  `fx_fixing` candidates the same way (16:00 London fitted Robur Technology, not Ny Teknik).
 * **Fresher weights — M.** FI and N-PORT holdings are 2–3 months old. Avanza's top holdings are often a month
   newer: re-weight the largest positions from them and keep the rest of the full list.
-* **Explain the overshoot — S.** Robur Technology's fitted `scale` is 0.87. Check whether the fund uses a
-  different FX fixing time or holds cash/derivatives missing from the filing, and model that instead of scaling.
 * **Bond holdings — M.** Map bonds to duration/currency-matched bond ETFs instead of leaving them untracked.
 
 ## 3. Features
@@ -59,6 +58,8 @@ Follow-ups:
 
 ## Done
 
+* Overshoot explained: mostly holdings drift since the filing (scale now weights recent days); Robur Technology
+  also converts at the 16:00 London FX fixing (`fx_fixing`).
 * Tuning history: finals replayed for 90 days (15-minute bars for about 12 weeks, hourly before).
 * Confidence judges the tracking error relative to the fund's daily volatility.
 * History: benchmarks (the fund's proxies and configured Yahoo symbols) from daily closes.

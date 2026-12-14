@@ -74,6 +74,9 @@ valuation_point = "16:00 Europe/Stockholm"
 # Exchange whose trading days are valuation days (default: from the time zone).
 # calendar = "XSTO"
 hedged = false
+# Converts foreign holdings at a daily FX fixing instead of at the valuation
+# point, e.g. the WM/Reuters 16:00 London rate (Swedbank Robur Technology does).
+# fx_fixing = "16:00 Europe/London"
 
 # A US ETF with issuer holdings and Yahoo NAVs.
 # [[fund]]
