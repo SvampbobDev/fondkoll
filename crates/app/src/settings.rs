@@ -487,14 +487,14 @@ fn funds_tab(
                 });
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(i > 0, egui::Button::new("⏶").small())
+                        .add_enabled(i > 0, egui::Button::new("↑").small())
                         .on_hover_text("Move up")
                         .clicked()
                     {
                         swap = Some((i - 1, i));
                     }
                     if ui
-                        .add_enabled(i + 1 < count, egui::Button::new("⏷").small())
+                        .add_enabled(i + 1 < count, egui::Button::new("↓").small())
                         .on_hover_text("Move down")
                         .clicked()
                     {
@@ -889,14 +889,16 @@ fn reveal(path: &std::path::Path) {
 }
 
 fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
-    for (i, (table, title, key_hint, value_hint, help)) in MAPPINGS.iter().enumerate() {
+    for (i, (_, title, key_hint, value_hint, help)) in MAPPINGS.iter().enumerate() {
         ui.label(RichText::new(*title).strong());
         ui.label(RichText::new(*help).small().color(MUTED));
         ui.add_space(4.0);
         let rows = &mut d.mappings[i];
         let mut remove = None;
-        egui::Grid::new(*table).spacing([8.0, 4.0]).show(ui, |ui| {
-            for (r, row) in rows.iter_mut().enumerate() {
+        // Rows, not a Grid: a Grid sizes its columns from the previous frame,
+        // which leaves new text fields at their minimum width.
+        for (r, row) in rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut row.key)
                         .hint_text(*key_hint)
@@ -907,12 +909,11 @@ fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
                         .hint_text(*value_hint)
                         .desired_width(260.0),
                 );
-                if ui.small_button("✕").on_hover_text("Remove").clicked() {
+                if ui.small_button("Remove").clicked() {
                     remove = Some(r);
                 }
-                ui.end_row();
-            }
-        });
+            });
+        }
         if let Some(r) = remove {
             rows.remove(r);
         }

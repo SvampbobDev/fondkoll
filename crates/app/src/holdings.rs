@@ -176,7 +176,7 @@ impl HoldingsTable {
             return;
         };
         let text = if self.sort == column {
-            format!("{title} {}", if self.ascending { "⏶" } else { "⏷" })
+            format!("{title} {}", if self.ascending { "↑" } else { "↓" })
         } else {
             title.to_owned()
         };

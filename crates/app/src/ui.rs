@@ -24,6 +24,17 @@ pub(crate) const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
 /// Window size and position and the UI state, kept in the data folder.
 const WINDOW_STATE_FILE: &str = "window.ron";
 
+/// egui's default fonts without the emoji fonts, with Hack (the bundled
+/// monospace font) as a fallback for proportional text: Ubuntu-Light has no
+/// arrows (↑ ↓ →), which would otherwise render as empty boxes.
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        family.push("Hack".to_owned());
+    }
+    fonts
+}
+
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -38,6 +49,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
+            cc.egui_ctx.set_fonts(fonts());
             let ctx = cc.egui_ctx.clone();
             let updater = start_updater(&cfg, &cc.egui_ctx);
             let kept: UiState = cc
@@ -313,7 +325,10 @@ impl FondkollApp {
                 crate::sources::button(ui, &s.sources, &mut self.show_sources);
                 crate::update::version_label(ui, &self.updater);
                 if let Some(n) = &s.config_note {
-                    ui.label(RichText::new(n).small().color(MUTED));
+                    // Truncated to the space left, so a long path never runs
+                    // into the activity text; the whole note shows on hover.
+                    ui.add(egui::Label::new(RichText::new(n).small().color(MUTED)).truncate())
+                        .on_hover_text(n);
                 }
             });
         });
@@ -328,8 +343,8 @@ impl FondkollApp {
         };
         let current = self.sort.filter(|(c, _)| *c == column);
         let text = match current {
-            Some((_, true)) => format!("{title} ⏶"),
-            Some((_, false)) => format!("{title} ⏷"),
+            Some((_, true)) => format!("{title} ↑"),
+            Some((_, false)) => format!("{title} ↓"),
             None => title.to_owned(),
         };
         let hint = "Sort; click again to reverse, a third time for the order in Settings";
