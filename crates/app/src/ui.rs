@@ -59,6 +59,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 history: HistoryView::default(),
                 holdings: HoldingsTable::default(),
                 show_sources: false,
+                sort: kept.sort,
             }))
         }),
     )
@@ -101,6 +102,64 @@ fn start_updater(cfg: &Config, ctx: &egui::Context) -> Updater {
 struct UiState {
     selected: Option<Isin>,
     tab: DetailTab,
+    sort: Option<(Sort, bool)>,
+}
+
+/// Overview columns the funds can be sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Sort {
+    Name,
+    Estimate,
+    NavCurrency,
+    Fx,
+    Coverage,
+    Confidence,
+    TypicalError,
+}
+
+impl Sort {
+    /// The value sorted on; funds without one go last.
+    fn key(self, f: &FundView) -> Option<f64> {
+        let e = f.estimate.as_ref();
+        match self {
+            Sort::Name => None,
+            Sort::Estimate => e.map(|e| e.base_return),
+            Sort::NavCurrency => e.map(|e| e.nav_return),
+            Sort::Fx => e.map(|e| e.fx_contribution),
+            Sort::Coverage => e.map(|e| e.coverage),
+            Sort::Confidence => e.map(|e| e.confidence.score),
+            Sort::TypicalError => f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error),
+        }
+    }
+}
+
+/// The funds in display order: the config's, or by `sort` (ascending if the
+/// flag is set). Ties keep the config order.
+fn sorted_funds(funds: &[FundView], sort: Option<(Sort, bool)>) -> Vec<&FundView> {
+    let mut v: Vec<&FundView> = funds.iter().collect();
+    let Some((column, ascending)) = sort else { return v };
+    v.sort_by(|a, b| {
+        if column == Sort::Name {
+            let o = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+            return if ascending { o } else { o.reverse() };
+        }
+        order_keys(column.key(a), column.key(b), ascending)
+    });
+    v
+}
+
+/// Compare two optional values; missing ones go last either way.
+fn order_keys(a: Option<f64>, b: Option<f64>, ascending: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            let o = x.total_cmp(&y);
+            if ascending { o } else { o.reverse() }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 /// Sections of the fund detail.
@@ -123,6 +182,8 @@ struct FondkollApp {
     holdings: HoldingsTable,
     /// The Sources window is open.
     show_sources: bool,
+    /// Overview order: a column and ascending, or the config's order.
+    sort: Option<(Sort, bool)>,
 }
 
 impl eframe::App for FondkollApp {
@@ -130,6 +191,7 @@ impl eframe::App for FondkollApp {
         let state = UiState {
             selected: self.selected,
             tab: self.tab,
+            sort: self.sort,
         };
         eframe::set_value(storage, eframe::APP_KEY, &state);
     }
@@ -257,27 +319,56 @@ impl FondkollApp {
         });
     }
 
+    /// A column title; a sortable one cycles through sorted, reversed and
+    /// the config's order on click.
+    fn overview_header(&mut self, ui: &mut Ui, title: &str, column: Option<Sort>) {
+        let Some(column) = column else {
+            ui.label(RichText::new(title).strong());
+            return;
+        };
+        let current = self.sort.filter(|(c, _)| *c == column);
+        let text = match current {
+            Some((_, true)) => format!("{title} ⏶"),
+            Some((_, false)) => format!("{title} ⏷"),
+            None => title.to_owned(),
+        };
+        let hint = "Sort; click again to reverse, a third time for the order in Settings";
+        if ui
+            .add(egui::Label::new(RichText::new(text).strong()).sense(egui::Sense::click()))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            // Names A–Z first; numbers largest first.
+            let first = column == Sort::Name;
+            self.sort = match current {
+                None => Some((column, first)),
+                Some((_, a)) if a == first => Some((column, !first)),
+                Some(_) => None,
+            };
+        }
+    }
+
     fn overview(&mut self, ui: &mut Ui, snap: &Snapshot) {
         egui::Grid::new("overview")
             .striped(true)
             .num_columns(9)
             .spacing([18.0, 6.0])
             .show(ui, |ui| {
-                for h in [
-                    "Fund",
-                    "Estimate",
-                    "In NAV ccy",
-                    "FX",
-                    "Coverage",
-                    "Confidence",
-                    "Typical error",
-                    "Holdings",
-                    "Updated",
+                for (h, column) in [
+                    ("Fund", Some(Sort::Name)),
+                    ("Estimate", Some(Sort::Estimate)),
+                    ("In NAV ccy", Some(Sort::NavCurrency)),
+                    ("FX", Some(Sort::Fx)),
+                    ("Coverage", Some(Sort::Coverage)),
+                    ("Confidence", Some(Sort::Confidence)),
+                    ("Typical error", Some(Sort::TypicalError)),
+                    ("Holdings", None),
+                    ("Updated", None),
                 ] {
-                    ui.label(RichText::new(h).strong());
+                    self.overview_header(ui, h, column);
                 }
                 ui.end_row();
-                for f in &snap.funds {
+                for f in sorted_funds(&snap.funds, self.sort) {
                     let is_sel = self
                         .selected
                         .map_or(snap.funds.first().map(|x| x.isin) == Some(f.isin), |s| s == f.isin);
@@ -867,5 +958,20 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
         s.to_owned()
     } else {
         s.chars().take(n - 1).chain(std::iter::once('…')).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_values_sort_last_both_ways() {
+        let keys = [Some(0.01), None, Some(-0.02), Some(0.03)];
+        for (ascending, want) in [(true, [2, 0, 3, 1]), (false, [3, 0, 2, 1])] {
+            let mut idx = [0, 1, 2, 3];
+            idx.sort_by(|&a, &b| order_keys(keys[a], keys[b], ascending));
+            assert_eq!(idx, want);
+        }
     }
 }

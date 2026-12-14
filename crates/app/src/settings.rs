@@ -265,6 +265,15 @@ impl Draft {
                     .map_err(|e| format!("{}: {e}", f.name))?;
             }
         }
+        let order = |funds: &[(FundEntry, Option<String>)]| -> Vec<String> {
+            funds.iter().map(|(f, _)| f.isin.trim().to_uppercase()).collect()
+        };
+        let wanted = order(&self.funds);
+        let kept: Vec<String> = order(&was.funds).into_iter().filter(|i| wanted.contains(i)).collect();
+        // New funds are appended; only a moved fund needs the order written.
+        if !wanted.starts_with(&kept) {
+            doc.order_funds(&wanted);
+        }
         doc.save().map_err(|e| e.to_string())
     }
 }
@@ -453,6 +462,8 @@ fn funds_tab(
     }
     let mut edit = None;
     let mut remove = None;
+    let mut swap = None;
+    let count = draft.funds.len();
     egui::Grid::new("settings_funds")
         .striped(true)
         .spacing([14.0, 4.0])
@@ -475,6 +486,20 @@ fn funds_tab(
                     &f.valuation_point
                 });
                 ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(i > 0, egui::Button::new("⏶").small())
+                        .on_hover_text("Move up")
+                        .clicked()
+                    {
+                        swap = Some((i - 1, i));
+                    }
+                    if ui
+                        .add_enabled(i + 1 < count, egui::Button::new("⏷").small())
+                        .on_hover_text("Move down")
+                        .clicked()
+                    {
+                        swap = Some((i, i + 1));
+                    }
                     if ui.small_button("Edit").clicked() {
                         edit = Some(i);
                     }
@@ -485,6 +510,9 @@ fn funds_tab(
                 ui.end_row();
             }
         });
+    if let Some((a, b)) = swap {
+        draft.funds.swap(a, b);
+    }
     if let Some(i) = edit {
         *editor = Some(FundEditor::new(draft.funds[i].0.clone(), Some(i), None));
     }

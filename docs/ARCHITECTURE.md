@@ -120,7 +120,7 @@ call's outcome in the shared `HealthLog` (not found and not covered count as ans
 flagged). The snapshot copies it into `EngineStatus::sources`. Error texts are safe to show: `DataError` redacts
 credential query parameters (`http::redact_url`).
 
-The window keeps its size, position, selected fund and tab in `<data_dir>/window.ron` (eframe `persistence`,
+The window keeps its size, position, selected fund, tab and overview sort in `<data_dir>/window.ron` (eframe `persistence`,
 `FondkollApp::save` and `UiState` in `app/src/ui.rs`; egui's own memory, such as open sections, is kept there too).
 
 Schema changes: **append** a new SQL string to `MIGRATIONS`; never edit an existing one. `schema_version` is the
@@ -159,7 +159,8 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 
 ## UI
 
-* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid, and the fund detail: a header (headline estimate,
+* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid (config order, or sorted by a clicked column:
+  `Sort`, `sorted_funds`), and the fund detail: a header (headline estimate,
   holdings, last NAV, proxy model) over four tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
   **Holdings**, **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
 * `app/src/holdings.rs`: the Holdings tab — every holding of today's estimate (`EstimateView::holdings`, one
@@ -174,7 +175,8 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   `finals.csv`; returns as fractions, UTC times). Used by `--export` and the History tab's "Export CSV…" button
   (a new folder under Downloads).
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, Mappings, API keys; Mappings edits
-  `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`). Edits a `Draft`, saves through
+  `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`; the Funds tab's ⏶/⏷ write the
+  `[[fund]]` order through `ConfigDocument::order_funds`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
 * `app/src/sources.rs`: the Sources window (status bar button): per source and role, calls, failures, last answer

@@ -32,7 +32,7 @@ Follow-ups:
 
 ## 4. Usability
 
-* **Fund ordering — S.** Reorder funds in the overview (drag or up/down in settings), sort by column.
+Nothing open; see Done.
 
 ## 5. Data sources
 
@@ -47,6 +47,7 @@ Follow-ups:
 
 ## Done
 
+* Fund ordering: move funds up/down in Settings → Funds; sort the overview by clicking a column.
 * Settings for proxies and ADRs: a Mappings tab for country proxies, alternative listings and ticker overrides.
 * Source health: a Sources window with each source's calls, failures, last answer and rate limits.
 * Remember window state: size, position, selected fund and tab (`<data_dir>/window.ron`).

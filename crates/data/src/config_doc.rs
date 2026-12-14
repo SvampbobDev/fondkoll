@@ -163,6 +163,15 @@ impl FundEntry {
     }
 }
 
+fn set_position_deep(t: &mut Table, position: isize) {
+    t.set_position(Some(position));
+    for (_, item) in t.iter_mut() {
+        if let Some(sub) = item.as_table_mut() {
+            set_position_deep(sub, position);
+        }
+    }
+}
+
 fn array(items: &[String]) -> Array {
     items.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect()
 }
@@ -340,6 +349,34 @@ impl ConfigDocument {
         Ok(())
     }
 
+    /// Put the funds in this ISIN order (the overview shows them so). Funds
+    /// not listed keep their order after the listed ones. Each fund keeps
+    /// its comments and sub-tables.
+    pub fn order_funds(&mut self, isins: &[String]) {
+        let funds = self.funds_mut();
+        let rank = |t: &Table| {
+            let isin = t.get("isin").and_then(Item::as_str).unwrap_or_default();
+            isins
+                .iter()
+                .position(|i| i.trim().eq_ignore_ascii_case(isin))
+                .unwrap_or(usize::MAX)
+        };
+        let mut tables: Vec<Table> = funds.iter().cloned().collect();
+        tables.sort_by_key(rank);
+        // Tables are written in order of their position in the file, all
+        // tables of the document together, nested ones included. One shared
+        // position for the funds and their sub-tables keeps each sub-table
+        // under its fund, in the new order.
+        let base = tables.iter().filter_map(Table::position).min();
+        funds.clear();
+        for mut t in tables {
+            if let Some(p) = base {
+                set_position_deep(&mut t, p);
+            }
+            funds.push(t);
+        }
+    }
+
     /// Remove the fund with this ISIN; false if there was none.
     pub fn remove_fund(&mut self, isin: &str) -> bool {
         let funds = self.funds_mut();
@@ -491,6 +528,27 @@ valuation_point = "close 23:00 Europe/Stockholm"
             "{text}"
         );
         assert!(!text.contains("ticker_overrides"), "{text}");
+    }
+
+    #[test]
+    fn funds_are_reordered_with_their_sub_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        let text = "base_currency = \"SEK\"\n\n# The tech fund.\n[[fund]]\nisin = \"SE0000538944\"\nname = \"Tech\"\n\n[fund.ticker_overrides]\n\"TW0002330008\" = \"TSM\"\n\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Ny Teknik\"\n\n[[fund]]\nisin = \"US4642872000\"\nname = \"IVV\"\n\n[alerts]\nestimate_move = 2.0\n";
+        std::fs::write(&path, text).unwrap();
+        let mut d = ConfigDocument::open(&path).unwrap();
+        d.order_funds(&["SE0000709123".into(), "SE0000538944".into()]);
+        let cfg = d.save().unwrap();
+        let order: Vec<String> = cfg.funds.iter().map(|f| f.name.clone()).collect();
+        assert_eq!(order, ["Ny Teknik", "Tech", "IVV"]);
+        assert_eq!(cfg.funds[1].ticker_overrides.len(), 1);
+        assert!(cfg.funds[0].ticker_overrides.is_empty());
+        assert_eq!(cfg.alerts.estimate_move, Some(2.0));
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            out.contains("# The tech fund.\n[[fund]]\nisin = \"SE0000538944\""),
+            "{out}"
+        );
     }
 
     #[test]
