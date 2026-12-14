@@ -148,10 +148,19 @@ impl FxSnapshot {
 
     /// Record a quoted pair: one unit of `base` costs `rate` units of `quote`
     /// (e.g. EURSEK = 11.2 means `base = EUR`, `quote = SEK`, `rate = 11.2`).
-    /// One side must already be known.
+    /// One side must already be known; the pivot stays fixed, so a pair with
+    /// the pivot updates the other currency, also when it is already known.
     pub fn set_pair(&mut self, base: Currency, quote: Currency, rate: f64) -> bool {
-        if !(rate.is_finite() && rate > 0.0) {
+        if !(rate.is_finite() && rate > 0.0) || base == quote {
             return false;
+        }
+        if base == self.pivot {
+            self.set(quote, 1.0 / rate);
+            return true;
+        }
+        if quote == self.pivot {
+            self.set(base, rate);
+            return true;
         }
         match (self.values.get(&base).copied(), self.values.get(&quote).copied()) {
             (_, Some(q)) => {
@@ -222,6 +231,17 @@ mod tests {
         assert!(fx.set_pair(Currency::USD, Currency::JPY, 150.0)); // USDJPY, quote unknown
         assert!(!fx.set_pair(Currency::GBP, Currency::CHF, 1.1)); // neither known
         assert_relative_eq!(fx.rate(Currency::JPY, Currency::SEK).unwrap(), 10.0 / 150.0);
+    }
+
+    #[test]
+    fn pairs_with_the_pivot_update_known_rates() {
+        let mut fx = FxSnapshot::new(Currency::USD);
+        fx.set_pair(Currency::USD, Currency::SEK, 10.0);
+        fx.set_pair(Currency::USD, Currency::SEK, 10.5);
+        assert_relative_eq!(fx.rate(Currency::USD, Currency::SEK).unwrap(), 10.5);
+        fx.set_pair(Currency::EUR, Currency::USD, 1.1);
+        fx.set_pair(Currency::EUR, Currency::USD, 1.2);
+        assert_relative_eq!(fx.rate(Currency::EUR, Currency::USD).unwrap(), 1.2);
     }
 
     #[test]
