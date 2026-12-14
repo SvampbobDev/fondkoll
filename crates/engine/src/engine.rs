@@ -202,6 +202,8 @@ pub struct Engine {
     references: HashMap<DateTime<Utc>, ReferenceData>,
     /// Fund ISINs no holdings source covered, and when that was found.
     no_underlying: HashMap<Isin, DateTime<Utc>>,
+    /// Symbols whose daily closes were brought up to date, and on which day.
+    daily_checked: HashMap<Symbol, NaiveDate>,
     status: EngineStatus,
 }
 
@@ -234,6 +236,7 @@ impl Engine {
             fx_now: FxSnapshot::new(Currency::USD),
             references: HashMap::new(),
             no_underlying: HashMap::new(),
+            daily_checked: HashMap::new(),
             status: EngineStatus::default(),
         }
     }
@@ -269,11 +272,12 @@ impl Engine {
         self.update_accuracy(now);
         self.compute_estimates(now);
         let more_history = self.load_history(now, publish).await;
+        let more_daily = self.load_daily_bars(now, publish).await;
         self.status.activity = None;
         self.status.last_update = Some(now);
         self.status.open_markets = self.open_markets(now);
         StepOutcome {
-            more_work: more_work || more_history,
+            more_work: more_work || more_history || more_daily,
         }
     }
 

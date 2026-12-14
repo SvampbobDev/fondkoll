@@ -178,6 +178,54 @@ pub fn period_return(series: &DatedSeries, period: Period) -> Option<PeriodRetur
     })
 }
 
+/// `series` times `rate`'s last level on or before each date: a price series
+/// converted to another currency. Points before the first rate are left out.
+/// Both must be sorted by date.
+pub fn convert(series: &DatedSeries, rate: &DatedSeries) -> Vec<(NaiveDate, f64)> {
+    let rates: Vec<(NaiveDate, f64)> = valid_points(rate).collect();
+    let mut k = 0;
+    let mut current: Option<f64> = None;
+    let mut out = Vec::with_capacity(series.len());
+    for (d, v) in valid_points(series) {
+        while k < rates.len() && rates[k].0 <= d {
+            current = Some(rates[k].1);
+            k += 1;
+        }
+        if let Some(r) = current {
+            out.push((d, v * r));
+        }
+    }
+    out
+}
+
+/// The rate from currency A to B on every date either series has, from
+/// USD→A and USD→B rates (units per US dollar); `None` stands for USD
+/// itself. Dates before both series have started are left out.
+pub fn cross_rate(usd_to_a: Option<&DatedSeries>, usd_to_b: Option<&DatedSeries>) -> Vec<(NaiveDate, f64)> {
+    let a: Vec<(NaiveDate, f64)> = usd_to_a.map(|s| valid_points(s).collect()).unwrap_or_default();
+    let b: Vec<(NaiveDate, f64)> = usd_to_b.map(|s| valid_points(s).collect()).unwrap_or_default();
+    let mut dates: Vec<NaiveDate> = a.iter().chain(&b).map(|(d, _)| *d).collect();
+    dates.sort_unstable();
+    dates.dedup();
+    let (mut i, mut j) = (0, 0);
+    let (mut la, mut lb) = (usd_to_a.is_none().then_some(1.0), usd_to_b.is_none().then_some(1.0));
+    let mut out = Vec::with_capacity(dates.len());
+    for d in dates {
+        while i < a.len() && a[i].0 <= d {
+            la = Some(a[i].1);
+            i += 1;
+        }
+        while j < b.len() && b[j].0 <= d {
+            lb = Some(b[j].1);
+            j += 1;
+        }
+        if let (Some(x), Some(y)) = (la, lb) {
+            out.push((d, y / x));
+        }
+    }
+    out
+}
+
 /// Levels from `start` on, as returns relative to the last level on or before
 /// `start` (or the first level, if the series begins later). The first point
 /// is that base, at 0. `series` must be sorted by date.
@@ -238,6 +286,34 @@ mod tests {
 
     fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn conversion_uses_the_rate_on_or_before_each_date() {
+        let navs = [
+            (ymd(2026, 1, 1), 10.0),
+            (ymd(2026, 1, 2), 11.0),
+            (ymd(2026, 1, 5), 12.0),
+        ];
+        let rate = [(ymd(2026, 1, 2), 2.0), (ymd(2026, 1, 3), 3.0)];
+        let out = convert(&navs, &rate);
+        assert_eq!(out, vec![(ymd(2026, 1, 2), 22.0), (ymd(2026, 1, 5), 36.0)]);
+    }
+
+    #[test]
+    fn cross_rates_from_dollar_rates() {
+        // USD→SEK 10 then 11; USD→EUR 0.9 from the 2nd.
+        let sek = [(ymd(2026, 1, 1), 10.0), (ymd(2026, 1, 3), 11.0)];
+        let eur = [(ymd(2026, 1, 2), 0.9)];
+        // EUR→SEK = SEK per USD / EUR per USD.
+        let r = cross_rate(Some(&eur), Some(&sek));
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].0, ymd(2026, 1, 2));
+        assert_relative_eq!(r[0].1, 10.0 / 0.9);
+        assert_relative_eq!(r[1].1, 11.0 / 0.9);
+        // USD→SEK is the SEK series itself; SEK→USD its reciprocal.
+        assert_eq!(cross_rate(None, Some(&sek)), sek.to_vec());
+        assert_relative_eq!(cross_rate(Some(&sek), None)[1].1, 1.0 / 11.0);
     }
 
     #[test]

@@ -14,8 +14,9 @@ use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use eframe::egui::{self, Color32, RichText, Ui};
 use egui_plot::{Corner, HLine, HoverPosition, Legend, Line, Plot, PlotPoints, Points};
 use fondkoll_core::series::{self, DatedSeries, Period};
-use fondkoll_core::{Isin, NavPoint};
-use fondkoll_data::{IntradayPoint, Store, TimeRange};
+use fondkoll_core::{Currency, Isin, NavPoint, Symbol};
+use fondkoll_data::yahoo::fx_symbol;
+use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow};
 
 use crate::ui::{GREEN, MUTED, RED, local, local_ts, pct, signed};
@@ -64,15 +65,29 @@ struct Reader {
     store: Store,
 }
 
+/// One line of the chart and row of the returns table.
+#[derive(Debug, Clone)]
+struct Shown {
+    name: String,
+    currency: Currency,
+    series: Vec<(NaiveDate, f64)>,
+    /// Asked for the base currency, but no FX history is stored yet.
+    no_fx: bool,
+}
+
 #[derive(Debug)]
 pub struct HistoryView {
     reader: Option<Reader>,
     reader_error: Option<(String, Instant)>,
     range: Period,
+    /// Show every fund in the base currency instead of its NAV currency.
+    in_base: bool,
     compare: BTreeSet<Isin>,
     /// Engine update the caches belong to.
     loaded_for: Option<DateTime<Utc>>,
     navs: HashMap<Isin, Vec<(NaiveDate, f64)>>,
+    /// Daily US dollar rates per currency (units per USD).
+    fx: HashMap<Currency, Vec<(NaiveDate, f64)>>,
     curves: HashMap<(Isin, NaiveDate), Vec<IntradayPoint>>,
     /// Selected past day per fund.
     day: HashMap<Isin, NaiveDate>,
@@ -84,9 +99,11 @@ impl Default for HistoryView {
             reader: None,
             reader_error: None,
             range: Period::Years(1),
+            in_base: false,
             compare: BTreeSet::new(),
             loaded_for: None,
             navs: HashMap::new(),
+            fx: HashMap::new(),
             curves: HashMap::new(),
             day: HashMap::new(),
         }
@@ -98,6 +115,7 @@ impl HistoryView {
         if snap.status.last_update != self.loaded_for {
             self.loaded_for = snap.status.last_update;
             self.navs.clear();
+            self.fx.clear();
             self.curves.clear();
         }
         if let Err(e) = self.ensure_reader(db_path) {
@@ -116,14 +134,14 @@ impl HistoryView {
         for x in &funds {
             self.load_navs(x.isin);
         }
-        let main = &self.navs[&f.isin];
-        if main.len() < 2 {
+        let lines: Vec<Shown> = funds.iter().map(|x| self.shown(x)).collect();
+        if lines[0].series.len() < 2 {
             ui.add_space(8.0);
             ui.label(RichText::new("No NAV history stored for this fund yet.").color(MUTED));
         } else {
-            self.chart(ui, &funds);
+            self.chart(ui, f.isin, &lines);
             ui.add_space(8.0);
-            self.returns_table(ui, &funds);
+            self.returns_table(ui, f.isin, &lines);
         }
         ui.add_space(14.0);
         self.past_days(ui, f);
@@ -143,6 +161,7 @@ impl HistoryView {
                 self.reader = Some(Reader { path, store });
                 self.reader_error = None;
                 self.navs.clear();
+                self.fx.clear();
                 self.curves.clear();
                 Ok(())
             }
@@ -176,10 +195,67 @@ impl HistoryView {
         self.navs.insert(isin, series);
     }
 
+    /// Daily US dollar rates for `c` (`None` for the dollar itself).
+    fn usd_rates(&mut self, c: Currency) -> Option<&[(NaiveDate, f64)]> {
+        if c == Currency::USD {
+            return None;
+        }
+        if !self.fx.contains_key(&c) {
+            let symbol: Symbol = fx_symbol(Currency::USD, c);
+            let all = TimeRange {
+                start: DateTime::<Utc>::UNIX_EPOCH,
+                end: Utc::now(),
+            };
+            let closes = match self.store().bars(&symbol, Interval::D1, all) {
+                Ok(h) => h.daily_closes(),
+                Err(e) => {
+                    tracing::warn!("history: {e}");
+                    Vec::new()
+                }
+            };
+            self.fx.insert(c, closes);
+        }
+        Some(&self.fx[&c])
+    }
+
+    /// The fund's NAV series as shown: in its own currency, or converted to
+    /// the base currency at each day's rate when that is chosen.
+    fn shown(&mut self, x: &FundView) -> Shown {
+        let navs = self.navs[&x.isin].clone();
+        let own = |no_fx| Shown {
+            name: x.name.clone(),
+            currency: x.nav_currency,
+            series: navs.clone(),
+            no_fx,
+        };
+        if !self.in_base || x.nav_currency == x.base_currency {
+            return own(false);
+        }
+        let from = self.usd_rates(x.nav_currency).map(<[_]>::to_vec);
+        let to = self.usd_rates(x.base_currency).map(<[_]>::to_vec);
+        if from.as_ref().is_some_and(Vec::is_empty) || to.as_ref().is_some_and(Vec::is_empty) {
+            return own(true);
+        }
+        let rate = series::cross_rate(from.as_deref(), to.as_deref());
+        Shown {
+            name: x.name.clone(),
+            currency: x.base_currency,
+            series: series::convert(&navs, &rate),
+            no_fx: false,
+        }
+    }
+
     fn range_and_compare(&mut self, ui: &mut Ui, snap: &Snapshot, f: &FundView) {
         ui.horizontal_wrapped(|ui| {
             for r in RANGES {
                 ui.selectable_value(&mut self.range, r, r.label());
+            }
+            if snap.funds.iter().any(|x| x.nav_currency != x.base_currency) {
+                ui.separator();
+                ui.selectable_value(&mut self.in_base, false, "NAV currency")
+                    .on_hover_text("Each fund in the currency its NAV is published in");
+                ui.selectable_value(&mut self.in_base, true, f.base_currency.to_string())
+                    .on_hover_text("Every fund converted at each day's exchange rate, so funds in different currencies compare fairly");
             }
             let others: Vec<&FundView> = snap.funds.iter().filter(|x| x.isin != f.isin).collect();
             if !others.is_empty() {
@@ -205,20 +281,21 @@ impl HistoryView {
         Some(self.range.start(last).unwrap_or(first))
     }
 
-    fn chart(&self, ui: &mut Ui, funds: &[&FundView]) {
-        let main = &self.navs[&funds[0].isin];
-        let Some(start) = self.range_start(main) else { return };
-        let lines: Vec<(String, Vec<[f64; 2]>)> = funds
+    fn chart(&self, ui: &mut Ui, id: Isin, shown: &[Shown]) {
+        let Some(start) = self.range_start(&shown[0].series) else {
+            return;
+        };
+        let lines: Vec<(String, Vec<[f64; 2]>)> = shown
             .iter()
             .map(|x| {
-                let pts = series::rebase(&self.navs[&x.isin], start)
+                let pts = series::rebase(&x.series, start)
                     .into_iter()
                     .map(|(d, r)| [day_x(d), r * 100.0])
                     .collect();
-                (format!("{} ({})", x.name, x.nav_currency), pts)
+                (format!("{} ({})", x.name, x.currency), pts)
             })
             .collect();
-        Plot::new(("history", funds[0].isin.to_string()))
+        Plot::new(("history", id.to_string()))
             .height(280.0)
             .legend(Legend::default().position(Corner::LeftTop))
             .allow_scroll(false)
@@ -247,20 +324,34 @@ impl HistoryView {
                     );
                 }
             });
+        let currency = if self.in_base {
+            format!("in {}", shown[0].currency)
+        } else {
+            "in each fund's NAV currency".to_owned()
+        };
         ui.label(
             RichText::new(format!(
-                "Change since {} in each fund's NAV currency. Data from the NAV sources; dividends paid out are not added back.",
-                start
+                "Change since {start} {currency}. Data from the NAV sources; dividends paid out are not added back."
             ))
             .small()
             .color(MUTED),
         );
+        let missing: Vec<&str> = shown.iter().filter(|x| x.no_fx).map(|x| x.name.as_str()).collect();
+        if !missing.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "No exchange-rate history stored yet for {}: shown in its NAV currency. It is fetched in the background.",
+                    missing.join(", ")
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
     }
 
-    fn returns_table(&self, ui: &mut Ui, funds: &[&FundView]) {
-        let main = &self.navs[&funds[0].isin];
-        let start = self.range_start(main);
-        egui::Grid::new(("history_returns", funds[0].isin.to_string()))
+    fn returns_table(&self, ui: &mut Ui, id: Isin, shown: &[Shown]) {
+        let start = self.range_start(&shown[0].series);
+        egui::Grid::new(("history_returns", id.to_string()))
             .striped(true)
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
@@ -279,8 +370,8 @@ impl HistoryView {
                     .on_hover_text("Largest fall from a peak within the chart's range");
                 ui.end_row();
 
-                for (k, x) in funds.iter().enumerate() {
-                    let s = &self.navs[&x.isin];
+                for (k, x) in shown.iter().enumerate() {
+                    let s = &x.series;
                     ui.label(RichText::new(&x.name).color(PALETTE[k % PALETTE.len()]));
                     for c in COLUMNS {
                         match series::period_return(s, c) {

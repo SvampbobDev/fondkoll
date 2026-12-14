@@ -9,8 +9,6 @@ Done: the History tab (NAV chart over 1M–Max, compare funds, trailing returns 
 days' intraday curves against the published NAV), 10 years of NAVs fetched once per fund, curves stored by replays.
 Follow-ups:
 
-* **Compare in one currency — S.** Comparisons use each fund's NAV currency; convert to the base currency with
-  daily FX bars so SEK and USD funds compare fairly.
 * **Benchmarks — S.** Plot the fund's proxy (e.g. ACWI) or any Yahoo symbol next to it, from daily bars.
 * **Older past days — M.** Curves exist for days the app ran plus the replay window (`REPLAY_DAYS`); hourly bars
   could extend this to about two years at a coarser resolution.
@@ -68,4 +66,5 @@ Follow-ups:
 
 ## Done
 
+* History: compare funds in the base currency, converted with daily FX closes.
 * Split `engine.rs` into one module per phase.

@@ -165,6 +165,29 @@ pub struct PriceHistory {
     pub bars: Vec<Bar>,
 }
 
+impl PriceHistory {
+    /// Daily closes by trading date. A daily bar is stamped at the session's
+    /// open, which in UTC can fall on the previous evening (FX at London
+    /// midnight, Sydney), or for the current day at the latest trade (up to
+    /// the US close at 21:00 UTC): two hours later is within the trading date.
+    pub fn daily_closes(&self) -> Vec<(chrono::NaiveDate, f64)> {
+        let mut out: Vec<(chrono::NaiveDate, f64)> = self
+            .bars
+            .iter()
+            .map(|b| ((b.ts + chrono::TimeDelta::hours(2)).date_naive(), b.close))
+            .collect();
+        // A late bar replaces an earlier one with the same date.
+        out.dedup_by(|later, earlier| {
+            let same = later.0 == earlier.0;
+            if same {
+                earlier.1 = later.1;
+            }
+            same
+        });
+        out
+    }
+}
+
 /// The latest price of a symbol.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Quote {
@@ -189,4 +212,38 @@ pub struct FxQuote {
 pub struct Session {
     pub open: DateTime<Utc>,
     pub close: DateTime<Utc>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_closes_use_the_trading_date() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let h = PriceHistory {
+            symbol: Symbol::new("USDSEK=X"),
+            currency: None,
+            interval: Interval::D1,
+            bars: vec![
+                // London midnight in summer is 23:00 UTC the evening before.
+                Bar {
+                    ts: t("2026-06-01T23:00:00Z"),
+                    close: 10.0,
+                },
+                // A US session opening at 13:30 UTC.
+                Bar {
+                    ts: t("2026-06-03T13:30:00Z"),
+                    close: 11.0,
+                },
+                // The day's live bar, stamped at the latest trade.
+                Bar {
+                    ts: t("2026-06-03T20:59:00Z"),
+                    close: 12.0,
+                },
+            ],
+        };
+        let d = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+        assert_eq!(h.daily_closes(), vec![(d("2026-06-02"), 10.0), (d("2026-06-03"), 12.0)]);
+    }
 }

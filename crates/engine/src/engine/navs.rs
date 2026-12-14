@@ -172,6 +172,71 @@ impl Engine {
         }
         self.funds.iter().any(eligible)
     }
+
+    /// Symbols whose daily closes the history view needs: the US dollar
+    /// rates of every NAV currency that differs from the base currency, and
+    /// of the base currency.
+    pub(super) fn daily_symbols(&self) -> BTreeSet<Symbol> {
+        let base = self.cfg.base_currency;
+        let mut out = BTreeSet::new();
+        for f in &self.funds {
+            let c = f.spec.nav_currency;
+            if c != base {
+                out.extend(
+                    [c, base]
+                        .into_iter()
+                        .filter(|x| *x != Currency::USD)
+                        .map(|x| fx_symbol(Currency::USD, x)),
+                );
+            }
+        }
+        out
+    }
+
+    /// Bring one symbol's stored daily closes up to date (`HISTORY_YEARS` on
+    /// the first fetch, then the days since the last stored bar), each symbol
+    /// at most once a day. Returns whether more symbols are due today.
+    pub(super) async fn load_daily_bars(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> bool {
+        let today = now.date_naive();
+        let due: Vec<Symbol> = self
+            .daily_symbols()
+            .into_iter()
+            .filter(|s| self.daily_checked.get(s) != Some(&today))
+            .collect();
+        let Some(symbol) = due.first().cloned() else {
+            return false;
+        };
+        self.daily_checked.insert(symbol.clone(), today);
+        let key = format!("daily:{symbol}");
+        if self.sources.store.meta(&key).ok().flatten() == Some(today.to_string()) {
+            return due.len() > 1;
+        }
+        let last = self.sources.store.last_bar_time(&symbol, Interval::D1).ok().flatten();
+        let start = last.map_or(now - TimeDelta::days(365 * HISTORY_YEARS), |t| t - TimeDelta::days(7));
+        self.set_activity(Some(format!("Fetching daily prices for {symbol}")), publish);
+        match self
+            .sources
+            .quotes
+            .history(&symbol, TimeRange { start, end: now }, Interval::D1)
+            .await
+        {
+            Ok(mut h) if h.interval == Interval::D1 => {
+                // Today's bar is still moving; it is stored once the day is over.
+                h.bars.retain(|b| (b.ts + TimeDelta::hours(2)).date_naive() < today);
+                let stored = self.sources.store.put_bars(&h);
+                match stored.and_then(|n| {
+                    tracing::debug!(%symbol, n, "stored daily closes");
+                    self.sources.store.set_meta(&key, &today.to_string())
+                }) {
+                    Ok(()) => {}
+                    Err(e) => tracing::warn!("database: {e}"),
+                }
+            }
+            Ok(h) => tracing::warn!(%symbol, interval = ?h.interval, "daily closes came at another interval"),
+            Err(e) => tracing::warn!(%symbol, "daily closes: {e}"),
+        }
+        due.len() > 1
+    }
 }
 
 /// Fit daily NAV returns on proxy returns, both measured between the fund's
