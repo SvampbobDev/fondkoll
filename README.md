@@ -2,7 +2,7 @@
 
 A desktop app that estimates how much a mutual fund has moved today, before the fund publishes its NAV.
 
-Website: https://svampbobdev.github.io/fondkoll/
+Website: https://fondkoll.byeric.me/
 
 It reads each fund's holdings, prices them with live market data and exchange rates, and adds up the move since the
 fund's last valuation. When the official NAV comes out, it compares the two and uses the difference to tune later
