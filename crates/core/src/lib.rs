@@ -16,6 +16,7 @@ pub mod regression;
 pub mod series;
 pub mod signal;
 pub mod valuation;
+pub mod valuation_fit;
 
 pub use accuracy::{AccuracyPoint, AccuracyStats};
 pub use confidence::{Confidence, ConfidenceInputs, ConfidenceLevel};
@@ -28,3 +29,4 @@ pub use ids::{Cusip, Figi, Isin, SecurityId, Sedol, Symbol};
 pub use regression::{LinearModel, RegressionOptions};
 pub use signal::{PriceSignal, SignalStatus};
 pub use valuation::{FxFixing, ValuationPoint};
+pub use valuation_fit::{Candidate, CandidateScore, ValuationFit};

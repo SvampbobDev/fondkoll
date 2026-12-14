@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use fondkoll_core::{
-    Currency, FundSpec, FxSnapshot, HoldingsSnapshot, Isin, LinearModel, NavPoint, RegressionOptions, SecurityId,
-    SignalStatus, Symbol,
+    Candidate, Currency, FundSpec, FxFixing, FxSnapshot, HoldingsSnapshot, Isin, LinearModel, NavPoint,
+    RegressionOptions, SecurityId, SignalStatus, Symbol, ValuationFit,
 };
 use fondkoll_data::exchanges::by_yahoo_symbol;
 use fondkoll_data::holdings::{
@@ -52,7 +52,8 @@ use crate::health::{SharedHealth, SourceRole, Watched};
 use crate::model::{self, FxFix, MIN_MODEL_R2, ModelContext};
 use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
 use crate::view::{
-    AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationWindow,
+    AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationFitView,
+    ValuationWindow,
 };
 use crate::{Alert, AlertSink};
 
@@ -62,6 +63,7 @@ mod finals;
 mod holdings;
 mod navs;
 mod prices;
+mod valuation;
 
 /// How often holdings sources are asked for a newer snapshot.
 const HOLDINGS_RECHECK: TimeDelta = TimeDelta::hours(24);
@@ -260,7 +262,7 @@ impl Engine {
             alt_listings: cfg.alt_listings(),
             proxies: cfg.country_proxies(),
         };
-        Engine {
+        let engine = Engine {
             cfg,
             sources,
             tables,
@@ -275,7 +277,9 @@ impl Engine {
             thinned_on: None,
             daily_checked: HashMap::new(),
             status: EngineStatus::default(),
-        }
+        };
+        engine.forget_changed_valuations();
+        engine
     }
 
     pub fn set_alert_sink(&mut self, sink: AlertSink) {
@@ -315,6 +319,7 @@ impl Engine {
         self.update_accuracy(now);
         self.compute_estimates(now);
         self.check_alerts(now);
+        self.fit_valuation_points(now, publish).await;
         let more_history = self.load_history(now, publish).await;
         let more_daily = self.load_daily_bars(now, publish).await;
         self.status.activity = None;
@@ -420,6 +425,10 @@ impl Engine {
                         r_squared: m.model.r_squared,
                         n_obs: m.model.n_obs,
                         used: model_used,
+                    }),
+                    valuation_fit: f.fit.as_ref().map(|fit| ValuationFitView {
+                        current: f.setting(),
+                        fit: fit.clone(),
                     }),
                 }
             })

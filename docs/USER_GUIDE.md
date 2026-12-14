@@ -215,6 +215,28 @@ mark ± the tracking error.
 *pending* means the NAV is not published yet. *no NAV* means the fund published none that day (a holiday for the fund,
 for example); its move is then included in the next day's NAV, and that row says *incl.* the skipped day.
 
+**Valuation point** (above the summary): once a week the app tests which valuation point fits the fund. It replays the
+fund's past days (as far back as 15-minute price history goes, about eight weeks) at several settings, each with and
+without the 16:00 London FX fixing, and compares each with the published NAVs:
+
+- *16:00* in the fund's time zone: everything priced at 16:00;
+- *close 18:00*: European markets at their close, US markets partway through their day;
+- *close 23:00*: every market at its close, including the US;
+- the fund's current setting, if it is none of these.
+
+The line says whether another setting fits clearly better. If one does, **Use it** saves it in the fund's settings; the
+fund's past estimates are then deleted and replayed with the new setting, which takes a minute. *Valuation points
+tested* opens the full table:
+
+| Column | Meaning |
+|---|---|
+| **Valuation point**, **FX** | The setting tested. *FX at the valuation point* converts currencies at the same moment as the prices. |
+| **R²** | How much of the published NAV moves the replayed estimates follow, from 0 (none) to 1 (all). It ignores the estimate's scale, so holdings that have changed since the holdings list affect every setting alike. |
+| **RMSE** | The replayed estimates' typical miss, before tuning. |
+
+A setting is suggested when it reaches an R² of at least 0.3, beats the current one by at least 0.1, and was tested on
+at least 20 days. Days where any setting misses by more than 3 percentage points are left out for all of them.
+
 ## Confidence
 
 Confidence is a score from 0 to 1 (hover the label to see it): **High** from 0.75, **Medium** from 0.5, **Low**
@@ -263,7 +285,7 @@ The fund editor has:
 |---|---|
 | **ISIN, Name** | The fund's identification number and the name shown in the app. |
 | **NAV currency** | The currency the fund publishes its NAV in. *base currency* means the same as yours. |
-| **Valuation point** | When the fund values its holdings. *16:00 Europe/Stockholm* prices everything at 16:00 Stockholm time. *close 23:00 Europe/Stockholm* uses each market's last closing price before 23:00, which suits funds that value at the close. The fund's prospectus states which applies. |
+| **Valuation point** | When the fund values its holdings. *16:00 Europe/Stockholm* prices everything at 16:00 Stockholm time. *close 23:00 Europe/Stockholm* uses each market's last closing price before 23:00, which suits funds that value at the close. The fund's prospectus states which applies; the Accuracy tab tests which fits the published NAVs. |
 | **Currency hedged** | Tick if the share class hedges currency risk; the holdings' currency moves are then left out. |
 
 Under **Advanced**:

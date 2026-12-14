@@ -34,6 +34,11 @@ impl ValuationPoint {
         }
     }
 
+    /// The time zone the valuation time is given in.
+    pub fn tz(&self) -> Tz {
+        self.time_and_tz().1
+    }
+
     fn time_and_tz(&self) -> (NaiveTime, Tz) {
         match *self {
             ValuationPoint::Snapshot { time, tz } => (time, tz),
@@ -161,6 +166,14 @@ impl fmt::Display for ValuationPoint {
 pub struct FxFixing(ValuationPoint);
 
 impl FxFixing {
+    /// The WM/Reuters closing spot rate, 16:00 London.
+    pub fn london_close() -> Self {
+        FxFixing(ValuationPoint::Snapshot {
+            time: NaiveTime::from_hms_opt(16, 0, 0).expect("valid time"),
+            tz: chrono_tz::Europe::London,
+        })
+    }
+
     fn weekday(d: NaiveDate) -> bool {
         use chrono::Datelike;
         d.weekday().num_days_from_monday() < 5

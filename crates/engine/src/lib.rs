@@ -28,7 +28,7 @@ pub use health::{SourceHealth, SourceRole};
 pub use updater::{UpdateState, Updater};
 pub use view::{
     AccuracyView, EngineStatus, EstimateView, FundView, HoldingView, HoldingsInfo, ModelInfo, NavInfo, Region,
-    ResidualView, Snapshot, ValuationWindow, daily_currency_key,
+    ResidualView, Snapshot, ValuationFitView, ValuationWindow, daily_currency_key,
 };
 
 /// Requests from the UI.

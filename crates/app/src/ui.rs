@@ -8,7 +8,8 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use egui_plot::{
     Bar, BarChart, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points, uniform_grid_spacer,
 };
-use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
+use fondkoll_core::valuation_fit::MIN_FIT_DAYS;
+use fondkoll_core::{Bucket, Candidate, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot, Updater};
 
@@ -72,6 +73,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 holdings: HoldingsTable::default(),
                 show_sources: false,
                 sort: kept.sort,
+                fit_message: None,
             }))
         }),
     )
@@ -196,6 +198,8 @@ struct FondkollApp {
     show_sources: bool,
     /// Overview order: a column and ascending, or the config's order.
     sort: Option<(Sort, bool)>,
+    /// What became of applying a suggested valuation point, per fund.
+    fit_message: Option<(Isin, bool, String)>,
 }
 
 impl eframe::App for FondkollApp {
@@ -268,15 +272,34 @@ impl eframe::App for FondkollApp {
                             let db = self.engine.config().database_path();
                             self.history.show(ui, &snap, f, db);
                         }
-                        DetailTab::Accuracy => match &f.accuracy {
-                            Some(a) => accuracy(ui, f, a),
-                            None => {
-                                ui.label(
-                                    RichText::new("No final estimates yet: they are recorded at each valuation point.")
-                                        .color(MUTED),
-                                );
+                        DetailTab::Accuracy => {
+                            let message = self.fit_message.as_ref().filter(|m| m.0 == f.isin);
+                            if let Some(c) = valuation_fit(ui, f, message.map(|m| (m.1, m.2.as_str()))) {
+                                self.fit_message =
+                                    Some(match self.settings.apply_valuation(&self.engine, &f.isin, &c) {
+                                        Ok(path) => (
+                                            f.isin,
+                                            true,
+                                            format!(
+                                                "Saved to {}. Past days are being replayed with {c}.",
+                                                path.display()
+                                            ),
+                                        ),
+                                        Err(e) => (f.isin, false, format!("Could not save it: {e}")),
+                                    });
                             }
-                        },
+                            match &f.accuracy {
+                                Some(a) => accuracy(ui, f, a),
+                                None => {
+                                    ui.label(
+                                        RichText::new(
+                                            "No final estimates yet: they are recorded at each valuation point.",
+                                        )
+                                        .color(MUTED),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             });
@@ -543,6 +566,122 @@ fn today(ui: &mut Ui, f: &FundView) {
 }
 
 /// Final estimates against published NAVs, and what was tuned from them.
+/// Valuation points tested against the published NAVs, with a suggestion
+/// when another one fits clearly better. Returns the one to switch to when
+/// the user asks for it.
+fn valuation_fit(ui: &mut Ui, f: &FundView, message: Option<(bool, &str)>) -> Option<Candidate> {
+    let v = f.valuation_fit.as_ref()?;
+    let mut chosen = None;
+    let current = v.fit.get(&v.current);
+    let suggestion = v.fit.suggestion(&v.current);
+    let days = v.fit.scores.first().map_or(0, |s| s.days);
+    match suggestion {
+        Some(best) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} fits this fund's NAVs better than the current setting",
+                        best.candidate
+                    ))
+                    .color(AMBER),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "(R² {:.2} against {:.2}, over {} days).",
+                        best.r_squared,
+                        current.map_or(0.0, |c| c.r_squared),
+                        best.days
+                    ))
+                    .color(MUTED),
+                );
+                if ui
+                    .button("Use it")
+                    .on_hover_text(
+                        "Saves it in the fund's settings. The fund's estimates so far are deleted \
+                         and its past days replayed with the new setting.",
+                    )
+                    .clicked()
+                {
+                    chosen = Some(best.candidate);
+                }
+            });
+        }
+        None if days < MIN_FIT_DAYS => {
+            ui.label(
+                RichText::new(format!(
+                    "Valuation point: {days} days to test settings on so far; {MIN_FIT_DAYS} are needed."
+                ))
+                .color(MUTED),
+            );
+        }
+        None => {
+            ui.label(
+                RichText::new(format!(
+                    "Valuation point: no tested setting fits clearly better than the current one \
+                     (R² {:.2} over {days} days).",
+                    current.map_or(0.0, |c| c.r_squared)
+                ))
+                .color(MUTED),
+            );
+        }
+    }
+    match message {
+        Some((true, m)) => {
+            ui.label(RichText::new(m).color(GREEN));
+        }
+        Some((false, m)) => {
+            ui.label(RichText::new(m).color(RED));
+        }
+        None => {}
+    }
+    egui::CollapsingHeader::new(format!(
+        "Valuation points tested on {}",
+        v.fit.scored_on.format("%d %b")
+    ))
+    .id_salt(("valuation_fit", f.isin.to_string()))
+    .show(ui, |ui| {
+        ui.label(
+            RichText::new(
+                "Each setting replays the fund's past days from 15-minute bars, without tuning. \
+                 R² says how much of the published NAV moves its estimates follow (1 is all); \
+                 RMSE is their typical miss.",
+            )
+            .small()
+            .color(MUTED),
+        );
+        egui::Grid::new(("valuation_fit_grid", f.isin.to_string()))
+            .striped(true)
+            .spacing([14.0, 3.0])
+            .show(ui, |ui| {
+                for h in ["Valuation point", "FX", "R²", "RMSE", ""] {
+                    ui.label(RichText::new(h).small().color(MUTED));
+                }
+                ui.end_row();
+                for s in &v.fit.scores {
+                    ui.label(s.candidate.valuation.to_string());
+                    ui.label(
+                        s.candidate
+                            .fx_fixing
+                            .map_or("at the valuation point".to_owned(), |x| x.to_string()),
+                    );
+                    ui.label(format!("{:.2}", s.r_squared));
+                    ui.label(format!("{:.2}%", s.rmse * 100.0));
+                    let note = if s.candidate == v.current {
+                        "current"
+                    } else if suggestion.is_some_and(|b| b.candidate == s.candidate) {
+                        "suggested"
+                    } else {
+                        ""
+                    };
+                    ui.label(RichText::new(note).small().color(MUTED));
+                    ui.end_row();
+                }
+            });
+    });
+    ui.add_space(6.0);
+    chosen
+}
+
 fn accuracy(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
     let t = &a.tuning;
     let replayed = a.days.iter().filter(|d| d.replayed).count();

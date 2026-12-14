@@ -14,10 +14,6 @@ Follow-ups:
 
 ## 2. Accuracy
 
-* **Find the valuation point automatically — M.** Score candidate valuation points (`16:00 <tz>`,
-  `close 23:00 <tz>`, the US close) on the replayed history and suggest the best fit in the UI. This automates the
-  manual test that showed "close 23:00" fits Robur Technology (R² 0.66) where "16:00" gave R² 0.00. Score
-  `fx_fixing` candidates the same way (16:00 London fitted Robur Technology, not Ny Teknik).
 * **Fresher weights — M.** FI and N-PORT holdings are 2–3 months old. Avanza's top holdings are often a month
   newer: re-weight the largest positions from them and keep the rest of the full list.
 * **Bond holdings — M.** Map bonds to duration/currency-matched bond ETFs instead of leaving them untracked.
@@ -46,6 +42,9 @@ Nothing open; see Done.
 
 ## Done
 
+* Valuation point found automatically: weekly, each fund's past days are replayed at candidate valuation points and
+  FX fixings and scored (R²) against the NAVs; the Accuracy tab suggests a clearly better one and applies it. A
+  changed valuation point deletes the fund's old estimates so they are replayed.
 * Database retention: intraday estimates older than 30 days are thinned to one per 15 minutes.
 * Fund ordering: move funds up/down in Settings → Funds; sort the overview by clicking a column.
 * Settings for proxies and ADRs: a Mappings tab for country proxies, alternative listings and ticker overrides.

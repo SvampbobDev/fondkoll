@@ -4,7 +4,9 @@
 //! independent of egui so a server can serialise it later.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use fondkoll_core::{Bucket, Confidence, CountryCode, Currency, Isin, SignalStatus, SourceKind};
+use fondkoll_core::{
+    Bucket, Candidate, Confidence, CountryCode, Currency, Isin, SignalStatus, SourceKind, ValuationFit,
+};
 use fondkoll_data::{FinalEstimate, IntradayPoint};
 
 use crate::accuracy::Tuning;
@@ -57,6 +59,16 @@ pub struct FundView {
     pub model: Option<ModelInfo>,
     /// Final estimates against published NAVs.
     pub accuracy: Option<AccuracyView>,
+    /// Candidate valuation points tested against the published NAVs.
+    pub valuation_fit: Option<ValuationFitView>,
+}
+
+/// How the fund's current valuation setting compares with the alternatives.
+#[derive(Debug, Clone)]
+pub struct ValuationFitView {
+    /// The valuation point and FX fixing in use.
+    pub current: Candidate,
+    pub fit: ValuationFit,
 }
 
 #[derive(Debug, Clone)]

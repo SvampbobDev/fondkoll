@@ -61,8 +61,8 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 
 `Engine::step` (`engine/src/engine.rs`) runs these phases in order. Each phase is cheap when it has nothing to do.
 The phases live in `engine/src/engine/`: `holdings.rs` (holdings, symbols), `navs.rs` (NAVs, regression, long
-history), `prices.rs` (references, live prices), `estimates.rs` (estimates, backfill) and `finals.rs` (finals,
-accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling and the snapshot.
+history), `prices.rs` (references, live prices), `estimates.rs` (estimates, backfill), `finals.rs` (finals,
+accuracy) and `valuation.rs` (testing valuation points). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling and the snapshot.
 
 | Phase | What it does | Main helpers |
 |---|---|---|
@@ -77,6 +77,7 @@ accuracy). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling 
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
 | `check_alerts` | Desktop alerts (`[alerts]`): an estimate past `estimate_move` %, once per fund and valuation window; a new NAV that differs from the final estimate by `nav_difference` %. Sent ones are kept in `meta` (`alert_move:`/`alert_nav:<ISIN>`). The app's `AlertSink` shows them with notify-rust. | `engine/src/engine/alerts.rs` |
+| `fit_valuation_points` | Once a week, one fund per step: replays the days 15-minute bars reach at each `Candidate` (16:00, close 18:00 and close 23:00 in the fund's time zone, with and without the 16:00 London fixing, plus the current setting), untuned, and scores each against the NAV returns (`core::ValuationFit`: R² on the days every candidate has, outliers dropped). Stored in `meta` (`valuation_fit:<ISIN>`); the Accuracy tab shows it and suggests a clearly better setting. | `engine/src/engine/valuation.rs`, `finals::ReplayStart` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
 | `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
 
@@ -114,6 +115,10 @@ market's last close before that time); parsing and instant maths are in `core/sr
 SQLite at `<data_dir>/fondkoll.sqlite` (`data/src/store.rs`, WAL). Tables: `resolutions`, `holdings_snapshots`
 (JSON), `symbols`, `bars`, `navs`, `reference_prices`, `estimates_intraday`, `estimates_final`, `meta`
 (key/value facts the engine remembers between runs).
+
+A fund's stored estimates are measured from its valuation instants, so when its valuation point or FX fixing differs
+from the last run (`meta` `valuation:<ISIN>`), `Engine::new` deletes its intraday and final estimates
+(`Store::delete_estimates`) and they are replayed with the new setting.
 
 Retention: `reference_prices` are pruned after `REFERENCE_RETENTION`; once a day `Engine::thin_intraday` keeps one
 `estimates_intraday` point per fund and 15 minutes (the last in each slot) for points older than `INTRADAY_FULL_DAYS`

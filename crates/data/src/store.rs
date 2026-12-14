@@ -575,6 +575,15 @@ impl Store {
         )?)
     }
 
+    /// Delete every intraday and final estimate of a fund (its valuation
+    /// point changed, so they were measured from the wrong instants).
+    /// Returns how many rows were deleted.
+    pub fn delete_estimates(&self, fund: &Isin) -> Result<usize> {
+        let conn = self.conn();
+        let n = conn.execute("DELETE FROM estimates_intraday WHERE fund_isin = ?1", [fund.as_str()])?;
+        Ok(n + conn.execute("DELETE FROM estimates_final WHERE fund_isin = ?1", [fund.as_str()])?)
+    }
+
     /// Number of intraday points in a range.
     pub fn intraday_count(&self, fund: &Isin, range: TimeRange) -> Result<usize> {
         Ok(self.conn().query_row(
@@ -1016,6 +1025,13 @@ mod tests {
         assert!(finals[0].replayed);
         assert!((finals[0].priced() - (0.0125 / 1.1 - 0.2 * 0.9 * 0.01)).abs() < 1e-15);
         assert_eq!(finals[0].scale, 1.1);
+
+        // A changed valuation point deletes the fund's estimates, not its NAVs.
+        let left = s.intraday(&isin(), all).unwrap().len();
+        assert_eq!(s.delete_estimates(&isin()).unwrap(), left + 1);
+        assert!(s.intraday(&isin(), all).unwrap().is_empty());
+        assert!(s.finals(&isin(), d("2026-01-01")).unwrap().is_empty());
+        assert_eq!(s.navs(&isin(), d("2026-01-01")).unwrap().len(), 2);
     }
 
     #[tokio::test]

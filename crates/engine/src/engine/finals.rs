@@ -191,41 +191,10 @@ impl Engine {
                 } else {
                     (&coarse, Interval::H1)
                 };
-                let before = HistoricalPrices::new(bars, prev, &currencies);
-                let reference = ReferenceData {
-                    prices: wanted
-                        .iter()
-                        .map(|s| (s.clone(), before.observe(s).map(|o| o.price)))
-                        .collect(),
-                    fx: before.fx.clone(),
-                    fx_tried: currencies.clone(),
-                };
-                // Without reference prices the bars do not reach back far enough.
-                if reference.prices.values().all(Option::is_none) {
+                let Some(start) = ReplayStart::new(bars, prev, &currencies, &wanted, f.cfg.fx_fixing) else {
                     continue;
-                }
-                // FX at the fund's fixings, from the same bars.
-                let fixes = f.cfg.fx_fixing.and_then(|fix| {
-                    let start = fix.at_or_before(prev)?;
-                    let end = fix.after(prev)?;
-                    Some((
-                        HistoricalPrices::new(bars, start, &currencies).fx,
-                        end,
-                        HistoricalPrices::new(bars, end, &currencies).fx,
-                    ))
-                });
-                let ctx = ModelContext {
-                    fund: f,
-                    reference: &reference,
-                    r: prev,
-                    base_currency: self.cfg.base_currency,
-                    proxies: &self.tables.proxies,
-                    calendar: &*self.sources.calendar,
-                    fx_fix: fixes.as_ref().map(|(start, end, end_fx)| FxFix {
-                        start,
-                        end: Some((*end, end_fx)),
-                    }),
                 };
+                let ctx = start.context(self, f);
                 // The day's curve: an estimate at each bar end of the fund's
                 // own listings.
                 let mut times: BTreeSet<DateTime<Utc>> = bar_ends(bars, &own, interval)
@@ -373,10 +342,69 @@ impl Engine {
     }
 }
 
+/// What replaying a past day starts from: prices and FX at the previous
+/// valuation instant `R`, and FX at the fixings around it, all from bars.
+pub(super) struct ReplayStart {
+    r: DateTime<Utc>,
+    reference: ReferenceData,
+    /// FX at the last fixing at or before `R`, and the next fixing with its FX.
+    fixes: Option<(FxSnapshot, DateTime<Utc>, FxSnapshot)>,
+}
+
+impl ReplayStart {
+    /// `None` when the bars do not reach back to `r`.
+    pub(super) fn new(
+        bars: &HashMap<Symbol, PriceHistory>,
+        r: DateTime<Utc>,
+        currencies: &HashSet<Currency>,
+        wanted: &[Symbol],
+        fx_fixing: Option<FxFixing>,
+    ) -> Option<Self> {
+        let before = HistoricalPrices::new(bars, r, currencies);
+        let reference = ReferenceData {
+            prices: wanted
+                .iter()
+                .map(|s| (s.clone(), before.observe(s).map(|o| o.price)))
+                .collect(),
+            fx: before.fx.clone(),
+            fx_tried: currencies.clone(),
+        };
+        if reference.prices.values().all(Option::is_none) {
+            return None;
+        }
+        let fixes = fx_fixing.and_then(|fix| {
+            let start = fix.at_or_before(r)?;
+            let end = fix.after(r)?;
+            Some((
+                HistoricalPrices::new(bars, start, currencies).fx,
+                end,
+                HistoricalPrices::new(bars, end, currencies).fx,
+            ))
+        });
+        Some(ReplayStart { r, reference, fixes })
+    }
+
+    /// The model context for fund `f` replayed from this start.
+    pub(super) fn context<'a>(&'a self, engine: &'a Engine, f: &'a FundState) -> ModelContext<'a> {
+        ModelContext {
+            fund: f,
+            reference: &self.reference,
+            r: self.r,
+            base_currency: engine.cfg.base_currency,
+            proxies: &engine.tables.proxies,
+            calendar: &*engine.sources.calendar,
+            fx_fix: self.fixes.as_ref().map(|(start, end, end_fx)| FxFix {
+                start,
+                end: Some((*end, end_fx)),
+            }),
+        }
+    }
+}
+
 /// When the 15-minute bars of a fund's own listings start: the median of
 /// their first bars, so one recent listing does not push it later. `None`
 /// when none of them has 15-minute bars.
-fn fine_start(bars: &HashMap<Symbol, PriceHistory>, own: &[Symbol]) -> Option<DateTime<Utc>> {
+pub(super) fn fine_start(bars: &HashMap<Symbol, PriceHistory>, own: &[Symbol]) -> Option<DateTime<Utc>> {
     let mut firsts: Vec<DateTime<Utc>> = own
         .iter()
         .filter_map(|s| bars.get(s))

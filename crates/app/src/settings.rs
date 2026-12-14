@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use fondkoll_core::Currency;
+use fondkoll_core::{Candidate, Currency, Isin};
 use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
 use fondkoll_engine::EngineHandle;
 
@@ -301,6 +301,34 @@ impl Settings {
             .unwrap_or_else(ConfigDocument::default_path);
         self.reload(path);
         self.open = true;
+    }
+
+    /// Write a valuation point and FX fixing into fund `isin`'s settings
+    /// and restart the engine with them. Returns where it was saved.
+    pub fn apply_valuation(&mut self, engine: &EngineHandle, isin: &Isin, c: &Candidate) -> Result<PathBuf, String> {
+        let path = engine
+            .config()
+            .path
+            .clone()
+            .unwrap_or_else(ConfigDocument::default_path);
+        let mut doc = ConfigDocument::open(&path).map_err(|e| e.to_string())?;
+        let cfg = doc.config().map_err(|e| e.to_string())?;
+        let fund = cfg
+            .funds
+            .iter()
+            .find(|f| f.isin == *isin)
+            .ok_or_else(|| format!("{isin} is no longer in {}", path.display()))?;
+        let mut entry = FundEntry::from_config(fund);
+        entry.valuation_point = c.valuation.to_string();
+        entry.fx_fixing = c.fx_fixing.map(|f| f.to_string()).unwrap_or_default();
+        doc.upsert_fund(&entry, Some(isin.as_str()))
+            .map_err(|e| e.to_string())?;
+        let cfg = doc.save().map_err(|e| e.to_string())?;
+        engine.reload(cfg, Some(format!("Config: {}", path.display())));
+        if self.open {
+            self.reload(path.clone());
+        }
+        Ok(path)
     }
 
     fn reload(&mut self, path: PathBuf) {

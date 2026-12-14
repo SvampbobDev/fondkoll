@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc, Weekday};
 use fondkoll_core::{
-    AssetClass, CountryCode, Currency, FundSpec, HoldingsSnapshot, Isin, LinearModel, SecurityId, Symbol,
-    ValuationPoint,
+    AssetClass, Candidate, CountryCode, Currency, FundSpec, HoldingsSnapshot, Isin, LinearModel, SecurityId, Symbol,
+    ValuationFit, ValuationPoint,
 };
 use fondkoll_data::exchanges::{EXCHANGES, by_yahoo_symbol};
 use fondkoll_data::resolve::{CompositeResolver, ResolutionCache};
@@ -73,6 +73,12 @@ pub struct FundState {
     pub history_checked: bool,
     pub estimate: Option<EstimateView>,
     pub problem: Option<String>,
+    /// Candidate valuation points tested against the published NAVs.
+    pub fit: Option<ValuationFit>,
+    /// `fit` has been read from the store.
+    pub fit_loaded: bool,
+    /// Day valuation points were last tested (or tried to be).
+    pub fit_tried: Option<NaiveDate>,
 }
 
 impl std::fmt::Debug for FundState {
@@ -130,6 +136,9 @@ impl FundState {
             history_checked: false,
             estimate: None,
             problem: None,
+            fit: None,
+            fit_loaded: false,
+            fit_tried: None,
         }
     }
 
@@ -140,6 +149,14 @@ impl FundState {
             return self.cfg.proxies.clone();
         }
         tables.proxies.for_country(None).iter().take(1).cloned().collect()
+    }
+
+    /// The valuation point and FX fixing in use.
+    pub fn setting(&self) -> Candidate {
+        Candidate {
+            valuation: self.spec.valuation,
+            fx_fixing: self.cfg.fx_fixing,
+        }
     }
 
     /// Whether the fund values on a local date.
