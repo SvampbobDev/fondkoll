@@ -179,7 +179,7 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   `finals.csv`; returns as fractions, UTC times). Used by `--export` and the History tab's "Export CSV…" button
   (a new folder under Downloads).
 * `app/src/settings.rs`: the Settings window (Funds, General, Sources, Mappings, API keys; Mappings edits
-  `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`; the Funds tab's ⏶/⏷ write the
+  `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`; the Funds tab's ↑/↓ write the
   `[[fund]]` order through `ConfigDocument::order_funds`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
@@ -197,12 +197,12 @@ Test against a recorded fixture in `crates/data/tests/fixtures/` with `wiremock`
 `#[ignore]`.
 
 **New NAV source.** Same, in `data/src/nav/`, implementing `NavSource`, added to the `NavChain` in
-`Sources::from_config` and to `NAV_SOURCES` in `settings.rs`.
+`Sources::from_config` and to `NAV_SOURCES` in `settings.rs`. List new sources in `docs/USER_GUIDE.md` too.
 
 **New value in the UI.** Compute it in the engine, add a field to the view type in `engine/src/view.rs`, fill it in
-`Engine::snapshot`, draw it in `app/src/ui.rs`.
+`Engine::snapshot`, draw it in `app/src/ui.rs`, and explain it in `docs/USER_GUIDE.md`.
 
 **New config setting.** Field on `Config`/`FundConfig` (+ `validate`), setter on `ConfigDocument`/`FundEntry`
-(`config_doc.rs`), control in the matching settings tab, and a line in `config/fondkoll.example.toml`.
+(`config_doc.rs`), control in the matching settings tab, a line in `config/fondkoll.example.toml` and in `docs/USER_GUIDE.md`.
 
 **New stored value.** New migration in `MIGRATIONS`, struct field, `put_*`/read changes, a store test.

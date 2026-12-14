@@ -28,6 +28,8 @@ estimated from a regression on index ETFs.
 2. Open **Settings → Funds → Add a fund**, search for a fund and save. The settings are stored in
    `%APPDATA%\fondkoll\fondkoll.toml`.
 
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md) explains every number, chart and setting in the window.
+
 You can also write the config file yourself: [config/fondkoll.example.toml](config/fondkoll.example.toml) documents
 every setting. Fondkoll looks for it in this order: `--config <path>`, the `FONDKOLL_CONFIG` environment variable,
 `fondkoll.toml` in the current folder, then `%APPDATA%\fondkoll\fondkoll.toml`.
