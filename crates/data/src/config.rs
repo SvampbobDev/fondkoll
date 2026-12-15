@@ -318,17 +318,24 @@ impl Config {
         Ok(cfg)
     }
 
-    /// The config file to use: `explicit`, then `FONDKOLL_CONFIG`, then
-    /// `./fondkoll.toml`, then the platform config directory. Returns the
-    /// first that exists, or `None`.
+    /// The config file to use: `explicit` (`--config`), else `FONDKOLL_CONFIG`
+    /// (both for development and tests), else [`Config::default_path`].
+    /// Returns it if it exists. Older versions also looked in the current
+    /// folder; [`crate::move_legacy_config`] moves such a file once.
     pub fn locate(explicit: Option<&Path>) -> Option<PathBuf> {
-        let candidates = explicit
+        let path = explicit
             .map(Path::to_path_buf)
-            .into_iter()
-            .chain(std::env::var_os(CONFIG_ENV).map(PathBuf::from))
-            .chain(std::iter::once(PathBuf::from(FILE_NAME)))
-            .chain(dirs::config_dir().map(|d| d.join("fondkoll").join(FILE_NAME)));
-        candidates.into_iter().find(|p| p.is_file())
+            .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from))
+            .unwrap_or_else(Self::default_path);
+        path.is_file().then_some(path)
+    }
+
+    /// The config's one place: `%APPDATA%\fondkoll\fondkoll.toml` on Windows.
+    pub fn default_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("fondkoll")
+            .join(FILE_NAME)
     }
 
     fn validate(&self) -> Result<()> {

@@ -144,7 +144,9 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
 ## Config
 
 * `data/src/config.rs`: `Config` (serde from `fondkoll.toml`), `validate()`, `Config::locate()` (explicit path →
-  `FONDKOLL_CONFIG` → `./fondkoll.toml` → `%APPDATA%\fondkoll\fondkoll.toml`).
+  `FONDKOLL_CONFIG` → `Config::default_path()`, `%APPDATA%\fondkoll\fondkoll.toml`). `move_legacy_config`
+  (`config_doc.rs`, called from `app/src/main.rs` in release builds) moves a `fondkoll.toml` next to the program
+  there once, making relative folders absolute and renaming the old file to `fondkoll.toml.moved`.
 * Bundled defaults compiled in with `include_str!`: `config/proxies.toml`, `config/alt_listings.toml`,
   `config/markets.toml`; users extend them from `fondkoll.toml` or a `markets.toml` next to it.
 * `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing

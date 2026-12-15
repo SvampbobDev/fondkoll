@@ -17,7 +17,7 @@ git-ignored and not in the repository; read them if present.
 cargo build --release --bin fondkoll                 # the app: target/release/fondkoll.exe
 cargo run --release -- --once                        # one update, prints estimates + accuracy, then exits
 cargo run --release -- --export out                  # stored history as CSV (data/src/export.rs), then exits
-cargo run --release -- --config path\to\fondkoll.toml
+cargo run --release -- --config path\to\fondkoll.toml # without --config (or FONDKOLL_CONFIG): %APPDATA%\fondkoll
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

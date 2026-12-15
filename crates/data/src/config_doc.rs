@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use fondkoll_core::{Currency, FxFixing, Isin, ValuationPoint};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
-use crate::config::{Config, FILE_NAME, FundConfig};
+use crate::config::{Config, FundConfig};
 use crate::error::{DataError, Result};
 
 /// The three credentials in `[api]`.
@@ -202,10 +202,7 @@ impl ConfigDocument {
     /// Where settings are saved when no config file was found:
     /// `%APPDATA%\fondkoll\fondkoll.toml` on Windows.
     pub fn default_path() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("fondkoll")
-            .join(FILE_NAME)
+        Config::default_path()
     }
 
     pub fn path(&self) -> &Path {
@@ -427,9 +424,105 @@ impl ConfigDocument {
     }
 }
 
+/// A config file moved by [`move_legacy_config`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedConfig {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+/// Older versions also read `fondkoll.toml` from the folder they were started
+/// in, normally the program's own. Move such a file to `to` (normally
+/// [`ConfigDocument::default_path`]) once, when `to` does not exist yet:
+///
+/// * folders given relative to `base`, the folder the program ran in, are
+///   made absolute, since that is what they meant;
+/// * a `markets.toml` beside it is copied along;
+/// * the old file is renamed to `fondkoll.toml.moved`, so it is clearly no
+///   longer read.
+///
+/// Returns `None` when there was nothing to move.
+pub fn move_legacy_config(from: &Path, to: &Path, base: &Path) -> Result<Option<MovedConfig>> {
+    if to.exists() || !from.is_file() {
+        return Ok(None);
+    }
+    let mut doc = ConfigDocument::open(from)?;
+    for key in ["data_dir", "holdings_dir", "navs_dir"] {
+        let dir = doc.doc.get(key).and_then(Item::as_str).map(PathBuf::from);
+        if let Some(dir) = dir.filter(|d| d.is_relative()) {
+            doc.set_dir(key, &base.join(dir).to_string_lossy());
+        }
+    }
+    doc.path = to.to_owned();
+    doc.save()?;
+    let markets = from.with_file_name("markets.toml");
+    let markets_to = to.with_file_name("markets.toml");
+    if markets.is_file() && !markets_to.exists() {
+        std::fs::copy(&markets, &markets_to)
+            .map_err(|e| DataError::Config(format!("cannot copy {}: {e}", markets.display())))?;
+    }
+    let renamed = from.with_extension("toml.moved");
+    if let Err(e) = std::fs::rename(from, &renamed) {
+        tracing::warn!("cannot rename {} after moving it: {e}", from.display());
+    }
+    Ok(Some(MovedConfig {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::FILE_NAME;
+
+    #[test]
+    fn a_config_next_to_the_program_is_moved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program");
+        let appdata = dir.path().join("appdata").join("fondkoll");
+        std::fs::create_dir_all(&program).unwrap();
+        let from = program.join(FILE_NAME);
+        let to = appdata.join(FILE_NAME);
+        std::fs::write(
+            &from,
+            "# kept\ndata_dir = \".data\"\nnavs_dir = \"C:/navs\"\n\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\n",
+        )
+        .unwrap();
+        std::fs::write(program.join("markets.toml"), "# markets\n").unwrap();
+
+        let moved = move_legacy_config(&from, &to, &program).unwrap().expect("moved");
+        assert_eq!(moved.to, to);
+        let text = std::fs::read_to_string(&to).unwrap();
+        assert!(text.contains("# kept"), "comments survive: {text}");
+        let cfg = Config::load(&to).unwrap();
+        assert_eq!(
+            cfg.data_dir(),
+            program.join(".data"),
+            "relative to where the program ran"
+        );
+        assert_eq!(cfg.navs_dir(), PathBuf::from("C:/navs"), "absolute paths are kept");
+        assert_eq!(cfg.funds.len(), 1);
+        assert!(appdata.join("markets.toml").is_file());
+        assert!(!from.exists());
+        assert!(program.join("fondkoll.toml.moved").is_file());
+
+        // Once: a config already in place is never replaced.
+        std::fs::write(&from, "base_currency = \"USD\"\n").unwrap();
+        assert_eq!(move_legacy_config(&from, &to, &program).unwrap(), None);
+        assert!(from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), text);
+    }
+
+    #[test]
+    fn nothing_to_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join(FILE_NAME);
+        assert_eq!(
+            move_legacy_config(&from, &dir.path().join("to.toml"), dir.path()).unwrap(),
+            None
+        );
+    }
 
     const START: &str = r#"# My funds.
 base_currency = "SEK"

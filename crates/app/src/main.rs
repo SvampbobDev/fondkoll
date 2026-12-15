@@ -54,23 +54,53 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
-/// Load the config, or fall back to an empty one with a note for the UI.
+/// Load the config, or fall back to an empty one, with a note for the log.
 fn load_config(explicit: Option<&std::path::Path>) -> Result<(Config, String), String> {
+    let mut moved = None;
     let path = match explicit {
         Some(p) => Some(p.to_path_buf()),
-        None => Config::locate(None),
+        None => match move_old_config() {
+            Ok(m) => {
+                moved = m;
+                Config::locate(None)
+            }
+            // Keep using the old file rather than start without the funds.
+            Err((from, e)) => {
+                eprintln!("fondkoll: could not move {} to its new place: {e}", from.display());
+                Some(from)
+            }
+        },
     };
+    let moved = moved.map_or_else(String::new, |m| format!(" (moved from {})", m.from.display()));
     match path {
         Some(p) => Config::load(&p)
-            .map(|c| (c, format!("Config: {}", p.display())))
+            .map(|c| (c, format!("Config: {}{moved}", p.display())))
             .map_err(|e| e.to_string()),
         None => Ok((
             Config::default(),
-            "No fondkoll.toml found. Copy config/fondkoll.example.toml to fondkoll.toml next to the program \
-             or to %APPDATA%\\fondkoll\\ and add your funds."
-                .to_owned(),
+            format!(
+                "No config yet; Settings saves one to {}",
+                Config::default_path().display()
+            ),
         )),
     }
+}
+
+/// Older versions read `fondkoll.toml` from the folder they started in,
+/// normally next to the program. Move such a file to the config's one place,
+/// once. Not for development builds, and not when `FONDKOLL_CONFIG` names a
+/// file.
+fn move_old_config() -> Result<Option<fondkoll_data::MovedConfig>, (PathBuf, String)> {
+    if cfg!(debug_assertions) || std::env::var_os(fondkoll_data::config::CONFIG_ENV).is_some() {
+        return Ok(None);
+    }
+    let (Ok(exe), Ok(base)) = (std::env::current_exe(), std::env::current_dir()) else {
+        return Ok(None);
+    };
+    let Some(from) = exe.parent().map(|d| d.join(fondkoll_data::config::FILE_NAME)) else {
+        return Ok(None);
+    };
+    fondkoll_data::move_legacy_config(&from, &Config::default_path(), &base).map_err(|e| (from, e.to_string()))
 }
 
 fn main() -> ExitCode {
@@ -97,6 +127,7 @@ fn main() -> ExitCode {
         return run_export(&cfg, dir);
     }
     logging::init(Some(&cfg.data_dir().join("logs")));
+    tracing::info!("{note}");
     install::sync_installed_version();
     match ui::run(cfg, note) {
         Ok(()) => ExitCode::SUCCESS,

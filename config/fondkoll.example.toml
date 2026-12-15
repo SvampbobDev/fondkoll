@@ -1,8 +1,9 @@
 # Fondkoll configuration.
 #
-# Copy this file to `fondkoll.toml` (next to the program, or in
-# %APPDATA%\fondkoll\ on Windows) and edit it. The real file is in
-# .gitignore, so credentials in it stay local.
+# Copy this file to %APPDATA%\fondkoll\fondkoll.toml on Windows and edit it,
+# or let the Settings window write that file. `--config <path>` or the
+# FONDKOLL_CONFIG environment variable use another file. A fondkoll.toml in
+# this repository is in .gitignore, so credentials in it stay local.
 
 # Currency results are shown in.
 base_currency = "SEK"

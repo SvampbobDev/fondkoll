@@ -25,7 +25,7 @@ pub mod yahoo;
 pub use calendar::TomlCalendar;
 pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain};
 pub use config::{AlertConfig, Config, CountryProxies, Credentials, FundConfig, Secret, UpdateConfig};
-pub use config_doc::{ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
+pub use config_doc::{ConfigDocument, CredentialEntry, CredentialKey, FundEntry, MovedConfig, move_legacy_config};
 pub use error::{DataError, Result};
 pub use nav::{NavChain, NavChainResult};
 pub use store::{FinalEstimate, IntradayPoint, ResidualPart, Store};

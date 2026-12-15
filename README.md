@@ -33,8 +33,9 @@ estimated from a regression on index ETFs.
 [docs/USER_GUIDE.md](docs/USER_GUIDE.md) explains every number, chart and setting in the window.
 
 You can also write the config file yourself: [config/fondkoll.example.toml](config/fondkoll.example.toml) documents
-every setting. Fondkoll looks for it in this order: `--config <path>`, the `FONDKOLL_CONFIG` environment variable,
-`fondkoll.toml` in the current folder, then `%APPDATA%\fondkoll\fondkoll.toml`.
+every setting. Its place is `%APPDATA%\fondkoll\fondkoll.toml`; `--config <path>` or the `FONDKOLL_CONFIG`
+environment variable use another file, e.g. for development. Older versions also read a `fondkoll.toml` next to the
+program; one found there is moved to `%APPDATA%\fondkoll` once, and the old file renamed to `fondkoll.toml.moved`.
 
 API keys are optional and are read from environment variables or the config file. SEC filings need a User-Agent with
 your contact details, as SEC requires; set it in Settings or with `FONDKOLL_SEC_UA`.
