@@ -473,3 +473,10 @@ lookup-guide-failed = Could not read the fund guide: { $error }
 lookup-us-fund = US funds are valued at the New York close.
 lookup-americas = { $share } in the Americas: suggested pricing at each market's close (after the US close). If the index model fits poorly (R² near 0) after adding, try "{ $other }".
 lookup-not-americas = Mostly outside the Americas: suggested a 16:00 snapshot. If the index model fits poorly (R² near 0) after adding, try "{ $other }".
+
+## Desktop alerts (ui.rs)
+
+alert-move-title = { $fund } { $change }
+alert-move-body = Estimated move since the last official price, { $coverage } priced live.
+alert-nav-title = { $fund }: official price { $change }
+alert-nav-body = The official price for { $date } moved { $change }; the estimate was { $estimated }.

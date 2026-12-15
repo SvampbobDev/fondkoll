@@ -75,17 +75,58 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
 /// Show an alert as a desktop notification, on its own thread so a slow
 /// notification service never holds up the engine.
 fn show_alert(alert: fondkoll_engine::Alert) {
-    tracing::info!(title = %alert.title, "alert");
+    let (title, body) = alert_text_in(crate::i18n::language(), &alert);
+    tracing::info!(?alert, "alert");
     std::thread::spawn(move || {
         if let Err(e) = notify_rust::Notification::new()
             .appname("Fondkoll")
-            .summary(&alert.title)
-            .body(&alert.body)
+            .summary(&title)
+            .body(&body)
             .show()
         {
             tracing::warn!("cannot show notification: {e}");
         }
     });
+}
+
+/// An alert's title and body in `lang`.
+fn alert_text_in(lang: crate::i18n::Language, alert: &fondkoll_engine::Alert) -> (String, String) {
+    use fondkoll_engine::Alert;
+    match alert {
+        Alert::EstimateMove {
+            fund,
+            nav_return,
+            coverage,
+        } => (
+            t_in!(
+                lang,
+                "alert-move-title",
+                fund = fund,
+                change = locale::pct_in(lang, *nav_return, 2)
+            ),
+            t_in!(lang, "alert-move-body", coverage = locale::share_in(lang, *coverage, 0)),
+        ),
+        Alert::NavDiffers {
+            fund,
+            nav_date,
+            nav_return,
+            estimated,
+        } => (
+            t_in!(
+                lang,
+                "alert-nav-title",
+                fund = fund,
+                change = locale::pct_in(lang, *nav_return, 2)
+            ),
+            t_in!(
+                lang,
+                "alert-nav-body",
+                date = locale::weekday_date_in(lang, *nav_date),
+                change = locale::pct_in(lang, *nav_return, 2),
+                estimated = locale::pct_in(lang, *estimated, 2)
+            ),
+        ),
+    }
 }
 
 /// The update checker. Debug builds only notify: installing would replace
@@ -627,5 +668,38 @@ mod tests {
         assert_eq!(sure_text(ConfidenceLevel::High).text(), "Quite sure");
         assert_eq!(sure_text(ConfidenceLevel::Medium).text(), "Fairly sure");
         assert_eq!(sure_text(ConfidenceLevel::Low).text(), "Unsure");
+    }
+
+    #[test]
+    fn alert_text_in_both_languages() {
+        use crate::i18n::Language;
+        use fondkoll_engine::Alert;
+        let moved = Alert::EstimateMove {
+            fund: "Fund A".into(),
+            nav_return: 0.025,
+            coverage: 0.93,
+        };
+        assert_eq!(
+            alert_text_in(Language::En, &moved),
+            (
+                "Fund A +2.50%".to_owned(),
+                "Estimated move since the last official price, 93% priced live.".to_owned()
+            )
+        );
+        assert_eq!(alert_text_in(Language::Sv, &moved).0, "Fund A +2,50\u{a0}%");
+
+        let date = chrono::NaiveDate::from_ymd_opt(2025, 12, 15).unwrap();
+        let differs = Alert::NavDiffers {
+            fund: "Fund A".into(),
+            nav_date: date,
+            nav_return: 0.012,
+            estimated: 0.004,
+        };
+        let (title, body) = alert_text_in(Language::En, &differs);
+        assert_eq!(title, "Fund A: official price +1.20%");
+        assert!(body.contains(&locale::weekday_date_in(Language::En, date)), "{body}");
+        assert!(body.contains("+0.40%"), "{body}");
+        let (_, body) = alert_text_in(Language::Sv, &differs);
+        assert!(body.contains(&locale::weekday_date_in(Language::Sv, date)), "{body}");
     }
 }

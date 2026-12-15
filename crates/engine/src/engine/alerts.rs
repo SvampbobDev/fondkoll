@@ -25,9 +25,10 @@ impl Engine {
             {
                 let key = format!("alert_move:{isin}");
                 if self.claim(&key, &r.to_rfc3339()) {
-                    sink(Alert {
-                        title: format!("{} {}", f.spec.name, signed_pct(e.nav_return)),
-                        body: format!("Estimated move since the last NAV, {:.0}% covered.", e.coverage * 100.0),
+                    sink(Alert::EstimateMove {
+                        fund: f.spec.name.clone(),
+                        nav_return: e.nav_return,
+                        coverage: e.coverage,
                     });
                 }
             }
@@ -40,14 +41,11 @@ impl Engine {
                 let differs = (actual - last.estimated).abs() * 100.0 >= threshold;
                 // Every new NAV is recorded, so an old one is not alerted on later.
                 if self.claim(&key, &last.nav_date.to_string()) && differs {
-                    sink(Alert {
-                        title: format!("{}: NAV {}", f.spec.name, signed_pct(actual)),
-                        body: format!(
-                            "The NAV for {} moved {}, the estimate was {}.",
-                            last.nav_date,
-                            signed_pct(actual),
-                            signed_pct(last.estimated)
-                        ),
+                    sink(Alert::NavDiffers {
+                        fund: f.spec.name.clone(),
+                        nav_date: last.nav_date,
+                        nav_return: actual,
+                        estimated: last.estimated,
                     });
                 }
             }
@@ -72,10 +70,6 @@ impl Engine {
             }
         }
     }
-}
-
-fn signed_pct(x: f64) -> String {
-    format!("{:+.2}%", x * 100.0)
 }
 
 #[cfg(test)]
@@ -133,7 +127,20 @@ mod tests {
         engine.check_alerts(now);
         let got = sent.lock().unwrap().clone();
         assert_eq!(got.len(), 1);
-        assert!(got[0].title.contains("+2.50%"), "{}", got[0].title);
+        match &got[0] {
+            Alert::NavDiffers {
+                fund,
+                nav_date,
+                nav_return,
+                estimated,
+            } => {
+                assert_eq!(fund, "Tech");
+                assert_eq!(*nav_date, day("2026-12-11"));
+                assert!((nav_return - 0.025).abs() < 1e-12, "{nav_return}");
+                assert!((estimated - 0.010).abs() < 1e-12, "{estimated}");
+            }
+            other => panic!("expected a NAV alert, got {other:?}"),
+        }
 
         // Old NAVs are not alerted on.
         let mut stale = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());

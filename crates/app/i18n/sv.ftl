@@ -473,3 +473,10 @@ lookup-guide-failed = Kunde inte läsa fondguiden: { $error }
 lookup-us-fund = Amerikanska fonder värderas vid stängningen i New York.
 lookup-americas = { $share } i Amerika: föreslår prissättning vid varje börs stängning (efter stängningen i USA). Om indexmodellen passar dåligt (R² nära 0) efter att du lagt till fonden, prova "{ $other }".
 lookup-not-americas = Mest utanför Amerika: föreslår en ögonblicksbild kl. 16:00. Om indexmodellen passar dåligt (R² nära 0) efter att du lagt till fonden, prova "{ $other }".
+
+## Skrivbordsaviseringar (ui.rs)
+
+alert-move-title = { $fund } { $change }
+alert-move-body = Uppskattad rörelse sedan senaste fondkursen, { $coverage } prissatt live.
+alert-nav-title = { $fund }: fondkurs { $change }
+alert-nav-body = Fondkursen för { $date } rörde sig { $change }; uppskattningen var { $estimated }.

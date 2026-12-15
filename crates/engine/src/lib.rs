@@ -18,7 +18,7 @@ pub mod view;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use fondkoll_data::Config;
 use tokio::sync::{mpsc, watch};
 
@@ -43,10 +43,23 @@ pub enum Command {
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// Something worth a desktop notification (see `[alerts]` in the config).
+/// The app words it, in the window's language.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Alert {
-    pub title: String,
-    pub body: String,
+pub enum Alert {
+    /// The estimate moved past the threshold since the last NAV.
+    EstimateMove {
+        fund: String,
+        nav_return: f64,
+        /// Share of the fund priced live.
+        coverage: f64,
+    },
+    /// A published NAV differs from the final estimate by the threshold.
+    NavDiffers {
+        fund: String,
+        nav_date: NaiveDate,
+        nav_return: f64,
+        estimated: f64,
+    },
 }
 
 /// Receives alerts, on the engine thread.
