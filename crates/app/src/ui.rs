@@ -11,7 +11,7 @@ use egui_plot::{
 use fondkoll_core::valuation_fit::MIN_FIT_DAYS;
 use fondkoll_core::{Bucket, Candidate, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
-use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot, Updater};
+use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Region, Snapshot, Updater};
 
 use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
@@ -345,19 +345,26 @@ fn today(ui: &mut Ui, f: &FundView) {
     chart(ui, f);
     ui.add_space(8.0);
     if let Some(e) = &f.estimate {
-        // Side by side only where both tables fit; beside the fund list they
-        // would overlap, so they stack.
+        // Side by side only where both fit; beside the fund list they would
+        // overlap, so they stack.
         if ui.available_width() >= 1100.0 {
             ui.columns(2, |cols| {
                 contributors(&mut cols[0], e);
-                breakdowns(&mut cols[1], f, e);
+                how_today(&mut cols[1], f, e);
             });
         } else {
             contributors(ui, e);
             ui.add_space(12.0);
-            breakdowns(ui, f, e);
+            how_today(ui, f, e);
         }
     }
+}
+
+/// Today's breakdowns, behind the disclosure.
+fn how_today(ui: &mut Ui, f: &FundView, e: &EstimateView) {
+    egui::CollapsingHeader::new(t!("how-title"))
+        .id_salt("how-today")
+        .show(ui, |ui| breakdowns(ui, f, e));
 }
 
 /// Final estimates against published NAVs, and what was tuned from them.
@@ -702,12 +709,12 @@ fn chart(ui: &mut Ui, f: &FundView) {
         .allow_drag(false)
         .include_y(0.0)
         .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
-        .y_axis_formatter(|mark, _| format!("{:+.2}%", mark.value))
+        .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 2))
         .label_formatter(|pos| {
             let p = match pos {
                 HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
             };
-            Some(format!("{}\n{:+.2}%", locale::day_time_ts(p.x), p.y))
+            Some(format!("{}\n{}", locale::day_time_ts(p.x), pct(p.y / 100.0, 2)))
         });
     if let Some(r) = f.reference {
         plot = plot.include_x(r.timestamp() as f64);
@@ -715,16 +722,18 @@ fn chart(ui: &mut Ui, f: &FundView) {
     if let Some(n) = f.next_valuation {
         plot = plot.include_x(n.timestamp() as f64);
     }
+    let live_name = t!("today-estimate", currency = f.base_currency.to_string());
+    let filled_name = t!("today-filled-in");
     plot.show(ui, |p| {
         p.hline(HLine::new("zero", 0.0).color(MUTED).width(0.5));
         for (backfilled, pts) in runs {
             let line = if backfilled {
-                Line::new("Backfilled from history", PlotPoints::from(pts))
+                Line::new(filled_name.as_str(), PlotPoints::from(pts))
                     .color(color.gamma_multiply(0.6))
                     .style(LineStyle::dashed_loose())
                     .width(1.5)
             } else {
-                Line::new(format!("Estimate ({})", f.base_currency), PlotPoints::from(pts))
+                Line::new(live_name.as_str(), PlotPoints::from(pts))
                     .color(color)
                     .width(2.0)
             };
@@ -734,12 +743,19 @@ fn chart(ui: &mut Ui, f: &FundView) {
 }
 
 fn contributors(ui: &mut Ui, e: &EstimateView) {
-    ui.label(RichText::new("Top contributors").strong());
+    ui.label(RichText::new(t!("today-moved-most")).strong());
     egui::Grid::new("contributors")
         .striped(true)
         .spacing([10.0, 4.0])
         .show(ui, |ui| {
-            for h in ["Holding", "Weight", "Price", "FX", "Contrib.", ""] {
+            for h in [
+                t!("today-col-holding"),
+                t!("today-col-share"),
+                t!("today-col-price"),
+                t!("today-col-currency"),
+                t!("today-col-effect"),
+                String::new(),
+            ] {
                 ui.label(RichText::new(h).small().color(MUTED));
             }
             ui.end_row();
@@ -748,7 +764,7 @@ fn contributors(ui: &mut Ui, e: &EstimateView) {
                 if let Some(s) = &c.symbol {
                     name.on_hover_text(s);
                 }
-                ui.label(format!("{:.2}%", c.weight * 100.0));
+                ui.label(locale::share(c.weight, 2));
                 ui.label(signed(c.price_return, 2));
                 ui.label(signed(c.fx_return, 2));
                 ui.label(signed(c.contribution, 3).strong());
@@ -759,22 +775,26 @@ fn contributors(ui: &mut Ui, e: &EstimateView) {
 }
 
 fn breakdowns(ui: &mut Ui, f: &FundView, e: &EstimateView) {
-    ui.label(RichText::new("Currency effect").strong());
+    ui.label(RichText::new(t!("today-currency-effect")).strong());
     egui::Grid::new("fx").spacing([10.0, 4.0]).show(ui, |ui| {
-        ui.label("Return in local prices");
+        ui.label(t!("today-local-return"));
         ui.label(signed(e.local_return, 2));
         ui.end_row();
-        ui.label("FX contribution");
+        ui.label(t!("today-fx-contribution"));
         ui.label(signed(e.fx_contribution, 2));
         ui.end_row();
         if f.nav_currency != f.base_currency {
-            ui.label(format!("{} vs {}", f.nav_currency, f.base_currency));
+            ui.label(t!(
+                "today-fund-currency",
+                fund = f.nav_currency.to_string(),
+                base = f.base_currency.to_string()
+            ));
             ui.label(signed(e.nav_to_base_fx, 2));
             ui.end_row();
         }
         if !e.missing_fx.is_empty() {
             let list: Vec<String> = e.missing_fx.iter().map(ToString::to_string).collect();
-            ui.label(RichText::new("No FX rate for").color(AMBER));
+            ui.label(RichText::new(t!("today-no-rate")).color(AMBER));
             ui.label(RichText::new(list.join(", ")).color(AMBER));
             ui.end_row();
         }
@@ -784,19 +804,23 @@ fn breakdowns(ui: &mut Ui, f: &FundView, e: &EstimateView) {
     if let Some(r) = &e.residual
         && r.weight > 1e-6
     {
-        ui.label(RichText::new("Modelled part").strong());
+        ui.label(RichText::new(t!("today-estimated-part")).strong());
         egui::Grid::new("residual").spacing([10.0, 4.0]).show(ui, |ui| {
-            ui.label("Weight");
-            ui.label(format!("{:.1}%", r.weight * 100.0));
+            ui.label(t!("today-share-of-fund"));
+            ui.label(locale::share(r.weight, 1));
             ui.end_row();
-            ui.label("Modelled return");
+            ui.label(t!("today-estimated-move"));
             ui.label(signed(r.nav_return, 2));
             ui.end_row();
-            ui.label("Contribution");
+            ui.label(t!("today-effect"));
             ui.label(signed(r.contribution, 3));
             ui.end_row();
-            ui.label("Method");
-            ui.label(format!("{} (quality {:.2})", r.method, r.quality));
+            ui.label(t!("today-method"));
+            ui.label(t!(
+                "today-method-quality",
+                method = r.method.as_str(),
+                quality = locale::num(r.quality, 2)
+            ));
             ui.end_row();
         });
         ui.add_space(8.0);
@@ -804,46 +828,46 @@ fn breakdowns(ui: &mut Ui, f: &FundView, e: &EstimateView) {
 
     bucket_table(
         ui,
-        "Price source",
+        "price_source",
+        &t!("today-price-source"),
         e.by_status
             .iter()
             .filter(|(_, b)| b.weight.abs() > 1e-6)
-            .map(|(s, b)| (status_text(*s).text().to_owned(), *b)),
+            .map(|(s, b)| (status_name(*s), *b)),
     );
     ui.add_space(8.0);
     bucket_table(
         ui,
-        "Region",
-        e.by_region.iter().map(|(r, b)| (r.label().to_owned(), *b)),
+        "region",
+        &t!("today-region"),
+        e.by_region.iter().map(|(r, b)| (region_name(*r), *b)),
     );
     ui.add_space(8.0);
     bucket_table(
         ui,
-        "Currency",
+        "currency",
+        &t!("today-currency"),
         e.by_currency
             .iter()
             .take(8)
-            .map(|(c, b)| (c.map_or("unknown".to_owned(), |c| c.to_string()), *b)),
+            .map(|(c, b)| (c.map_or_else(|| t!("today-unknown"), |c| c.to_string()), *b)),
     );
 }
 
-fn bucket_table(ui: &mut Ui, title: &str, rows: impl Iterator<Item = (String, Bucket)>) {
+fn bucket_table(ui: &mut Ui, id: &str, title: &str, rows: impl Iterator<Item = (String, Bucket)>) {
     ui.label(RichText::new(title).strong());
-    egui::Grid::new(title)
-        .striped(true)
-        .spacing([10.0, 3.0])
-        .show(ui, |ui| {
-            for h in ["", "Weight", "Contrib."] {
-                ui.label(RichText::new(h).small().color(MUTED));
-            }
+    egui::Grid::new(id).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+        for h in [String::new(), t!("today-col-share"), t!("today-col-effect")] {
+            ui.label(RichText::new(h).small().color(MUTED));
+        }
+        ui.end_row();
+        for (label, b) in rows {
+            ui.label(label);
+            ui.label(locale::share(b.weight, 1));
+            ui.label(signed(b.contribution, 3));
             ui.end_row();
-            for (label, b) in rows {
-                ui.label(label);
-                ui.label(format!("{:.1}%", b.weight * 100.0));
-                ui.label(signed(b.contribution, 3));
-                ui.end_row();
-            }
-        });
+        }
+    });
 }
 
 /// How sure an estimate is, in plain words and its colour.
@@ -855,6 +879,32 @@ pub(crate) fn sure_text(level: ConfidenceLevel) -> RichText {
     }
 }
 
+/// Where a holding's price comes from, in a word or two.
+pub(crate) fn status_name(s: SignalStatus) -> String {
+    match s {
+        SignalStatus::Live => t!("status-live"),
+        SignalStatus::AltListing => t!("status-alt-listing"),
+        SignalStatus::Proxy => t!("status-proxy"),
+        SignalStatus::Cash => t!("status-cash"),
+        SignalStatus::Closed => t!("status-closed"),
+        SignalStatus::Stale => t!("status-stale"),
+        SignalStatus::Untracked => t!("status-untracked"),
+    }
+}
+
+fn region_name(r: Region) -> String {
+    match r {
+        Region::Sweden => t!("region-sweden"),
+        Region::Nordics => t!("region-nordics"),
+        Region::Europe => t!("region-europe"),
+        Region::NorthAmerica => t!("region-north-america"),
+        Region::Japan => t!("region-japan"),
+        Region::AsiaPacific => t!("region-asia-pacific"),
+        Region::Emerging => t!("region-emerging"),
+        Region::Unknown => t!("region-unknown"),
+    }
+}
+
 pub(crate) fn status_text(s: SignalStatus) -> RichText {
     let color = match s {
         SignalStatus::Live | SignalStatus::Cash | SignalStatus::Closed => GREEN,
@@ -862,7 +912,7 @@ pub(crate) fn status_text(s: SignalStatus) -> RichText {
         SignalStatus::Stale => MUTED,
         SignalStatus::Untracked => RED,
     };
-    RichText::new(s.label()).small().color(color)
+    RichText::new(status_name(s)).small().color(color)
 }
 
 pub(crate) fn signed(x: f64, digits: usize) -> RichText {
