@@ -92,7 +92,7 @@ accuracy) and `valuation.rs` (testing valuation points). `engine.rs` keeps the `
 | `record_finals` | The final estimate per valuation day: the last intraday point near the valuation instant, or a replay from bars (`REPLAY_DAYS` = 90): 15-minute bars as far back as Yahoo's `60d` spark range reaches (about 12 weeks, `INTRADAY_RANGE_DAYS`), hourly bars for older days. Replays also store the day's curve (an estimate per bar end) as backfilled intraday points; days already attempted are tracked in `meta` (`curve_checked:<ISIN>`). | `estimates_final`, `estimates_intraday` |
 | `update_accuracy` | Matches finals with NAV returns (`engine::accuracy::settle`) and refits `Tuning`. | `engine/src/accuracy.rs` |
 | `compute_estimates` | The live estimate per fund, stored as an intraday point. | `engine/src/model.rs` |
-| `check_alerts` | Desktop alerts (`[alerts]`): an estimate past `estimate_move` %, once per fund and valuation window; a new NAV that differs from the final estimate by `nav_difference` %. Sent ones are kept in `meta` (`alert_move:`/`alert_nav:<ISIN>`). The app's `AlertSink` shows them with notify-rust. | `engine/src/engine/alerts.rs` |
+| `check_alerts` | Desktop alerts (`[alerts]`): an estimate past `estimate_move` %, once per fund and valuation window; a new NAV that differs from the final estimate by `nav_difference` %. Sent ones are kept in `meta` (`alert_move:`/`alert_nav:<ISIN>`). Each is an `Alert` (data, no text); the app's `AlertSink` words it in the window's language and shows it with notify-rust. | `engine/src/engine/alerts.rs` |
 | `fit_valuation_points` | Once a week, one fund per step: replays the days 15-minute bars reach at each `Candidate` (16:00, close 18:00 and close 23:00 in the fund's time zone, with and without the 16:00 London fixing, plus the current setting), untuned, and scores each against the NAV returns (`core::ValuationFit`: R² on the days every candidate has, outliers dropped). Stored in `meta` (`valuation_fit:<ISIN>`); the Accuracy tab shows it and suggests a clearly better setting. | `engine/src/engine/valuation.rs`, `finals::ReplayStart` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
 | `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
@@ -167,6 +167,7 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
   (`keyring`, service `fondkoll`); `Config::credentials` resolves environment → file `value` → store, and
   `move_values_to_store` moves file values there at start (`app/src/main.rs`) and on every Settings save. A config
   used with `--config`/`FONDKOLL_CONFIG` keeps its keys in the file, so tests never touch the shared store.
+* `language`: `"en"` (default) or `"sv"`, the window's language (Settings → General).
 * `benchmarks`: Yahoo symbols offered in the History tab (Settings → General).
 * `[alerts]`: `estimate_move` and `nav_difference` thresholds in percent; unset is off (Settings → General).
 * `[update]`: `check` (default on) and `repo` (`DEFAULT_UPDATE_REPO`). Read once at start, not on reload.
@@ -196,11 +197,25 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   (`apply`). Other modules use these names, never literal colours. `semibold` sets Bahnschrift's weight.
 * `app/src/fund_list.rs`: the left panel: one row per fund (`show`), its order (`ListOrder`: config, today's move,
   name; `ordered`) and which fund is shown (`selected`: the remembered one, else the first listed).
+* `app/src/i18n.rs` and `app/i18n/en.ftl`, `sv.ftl`: every text in the window, as Fluent messages. `t!("id", var =
+  value)` looks one up in the language in use (`Language`, set from `Config::language` each frame); `t_in!(lang, …)`
+  in a given one, for tests. Message ids are literals, so a test can find each one in the sources; another checks
+  that both files have the same messages and variables. Engine texts (problems, activity, `FundView::problem`, the
+  residual's method, holdings source labels) and logs stay English.
+* `app/src/locale.rs`: numbers, percentages, dates and times in the language in use (`num`, `pct` signed, `share`
+  unsigned, `time`, `day_time`, `weekday_date`, `long_date`, `ago`…; each with an `_in(lang, …)` variant). Swedish
+  uses a decimal comma and a no-break space before %.
 * `app/src/ui.rs`: `FondkollApp` — the top bar (`top_bar`; activity, next update and open markets in the hover of
-  "Updated …", problems in a window behind a warning mark), the fund list panel, and the fund detail: a header (headline estimate,
-  holdings, last NAV, proxy model) over four tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
-  **Holdings**, **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
-* `app/src/holdings.rs`: the Holdings tab — every holding of today's estimate (`EstimateView::holdings`, one
+  "Updated …", problems in a window behind a warning mark), the fund list panel, and the fund detail over four tabs:
+  **Today** (intraday `chart`, *What moved it most*, the breakdowns behind *How is this worked out?*), **What it
+  owns**, **History** and **How accurate**. It also words desktop alerts (`alert_text_in`): the engine sends
+  `Alert::EstimateMove` and `Alert::NavDiffers` as data.
+* `app/src/header.rs`: the fund's header in plain sentences (the move since the last official price, how sure, the
+  typical error, when the next official price is set, the currency effect), with the technical details (coverage,
+  score, tracking error, holdings, index model) behind *How is this worked out?*.
+* `app/src/accuracy.rs`: the How accurate tab — one opening sentence, a better valuation point to use, charts and
+  table of finals vs. official prices, and the statistics and valuation-point test behind a disclosure.
+* `app/src/holdings.rs`: the What it owns tab — every holding of today's estimate (`EstimateView::holdings`, one
   `HoldingView` each, largest weight first) with symbol, signal and move; filtered by text and signal, sorted by
   clicking a column (`rows`). The Today tab's contributors are `EstimateView::top_contributors`.
 * `app/src/history.rs`: the History tab — NAV chart over a range with other funds to compare, trailing returns
@@ -211,7 +226,7 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 * `data/src/export.rs`: CSV export of every fund's NAVs, intraday estimates and finals (`navs.csv`, `intraday.csv`,
   `finals.csv`; returns as fractions, UTC times). Used by `--export` and the History tab's "Export CSV…" button
   (a new folder under Downloads).
-* `app/src/settings.rs`: the Settings window (Funds, General, Sources, Mappings, API keys; Mappings edits
+* `app/src/settings.rs`: the Settings window (Funds, General, Data sources, Symbol mappings, API keys; Symbol mappings edits
   `country_proxies`, `alt_listings` and `ticker_overrides` through `ConfigDocument::set_mapping`; the Funds tab's ↑/↓ write the
   `[[fund]]` order through `ConfigDocument::order_funds`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
@@ -236,6 +251,11 @@ Test against a recorded fixture in `crates/data/tests/fixtures/` with `wiremock`
 
 **New value in the UI.** Compute it in the engine, add a field to the view type in `engine/src/view.rs`, fill it in
 `Engine::snapshot`, draw it in `app/src/ui.rs`, and explain it in `docs/USER_GUIDE.md`.
+
+**New UI text.** Add the message to both `crates/app/i18n/en.ftl` and `sv.ftl` (the same id and variables; a test
+fails otherwise), and show it with `t!("id", var = value)`, the id written out as a literal. Pass numbers, dates and
+times through `locale` (`pct`, `share`, `weekday_date`…), not `format!`, so they follow the language. Plain words
+first: *official price*, not NAV; the technical terms go behind *How is this worked out?*.
 
 **New config setting.** Field on `Config`/`FundConfig` (+ `validate`), setter on `ConfigDocument`/`FundEntry`
 (`config_doc.rs`), control in the matching settings tab, a line in `config/fondkoll.example.toml` and in `docs/USER_GUIDE.md`.

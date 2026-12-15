@@ -44,4 +44,5 @@ stdout is not visible; use `--once` for console output. The window app also logs
   documented template. Keep it in sync when adding settings.
 * Yahoo and Avanza endpoints are unofficial: failures must degrade to stale/missing data, never panic.
 * HTTP tests use recorded fixtures in `crates/data/tests/fixtures/` with `wiremock`.
-* Code, comments and docs are in English.
+* Code, comments and docs are in English. Window texts live in `crates/app/i18n/en.ftl` and `sv.ftl`; add every new
+  one to both (a test fails otherwise).

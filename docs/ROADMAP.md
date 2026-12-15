@@ -10,8 +10,9 @@ its own.
   regular fund savers who found the app on the website: plain by default, the technical figures one click away.
   * **Look and layout — done.** The website's dark colours and Bahnschrift, the funds listed down the left beside the
     chosen fund, a slim top bar.
-  * **Plain language and Swedish — M.** Plain wording (*official price* for NAV, *Quite sure* for High confidence),
-    all texts in translation files, English by default and Swedish to choose.
+  * **Plain language and Swedish — done.** Plain wording (*official price* for NAV, *Quite sure* for High
+    confidence), the technical figures behind *How is this worked out?*, every window text in `en.ftl` and `sv.ftl`,
+    English by default and Swedish in Settings → General.
   * **First start — S.** A search box (*Which fund do you own?*) instead of an empty list.
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
   and a portfolio total. New `[[fund]] units` setting, the amount in the fund list and the fund's header, and a
@@ -32,9 +33,13 @@ These items are only worth building if a measurement shows they help.
 
 ## 3. When needed
 
-* **Fix mappings from the UI — M.** From the Holdings tab, set a ticker override or alternative listing for a
+* **Engine texts in Swedish — M.** What the engine words itself is still English in both languages: problems and
+  status messages, the activity text in the top bar's hover, `FundView::problem`, the estimated part's method
+  (*regression on …*, *country proxies*) and the holdings source labels. Send them as data, as alerts already are,
+  and word them in the app.
+* **Fix mappings from the UI — M.** From the What it owns tab, set a ticker override or alternative listing for a
   holding, written into `fondkoll.toml` through `ConfigDocument::set_mapping`. Today it takes a trip to Settings →
-  Mappings (global) or the file (per fund).
+  Symbol mappings (global) or the file (per fund).
 * **Older past days — M.** Curves exist for days the app ran plus the replay window (`REPLAY_DAYS`); hourly bars
   could extend this to about two years at a coarser resolution. Low value: the History tab already has 10 years of
   NAVs, and US hourly bars start at :30, which fits 16:00 valuation points poorly.

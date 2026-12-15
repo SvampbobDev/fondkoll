@@ -473,6 +473,8 @@ impl Settings {
         if save {
             match draft.save() {
                 Ok(cfg) => {
+                    // Word the note below in the language just saved.
+                    crate::i18n::set_language(cfg.language);
                     engine.reload(cfg, Some(format!("Config: {}", path.display())));
                     self.reload(path.clone());
                     self.message = Some((true, t!("settings-saved", path = path.display().to_string())));

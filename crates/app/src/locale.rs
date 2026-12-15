@@ -175,11 +175,6 @@ pub(crate) fn ago(t: DateTime<Utc>) -> String {
     ago_in(language(), t, Utc::now())
 }
 
-/// `t` in local time with a chrono format, for text that has no words.
-pub(crate) fn local(t: DateTime<Utc>, fmt: &str) -> String {
-    to_local(t).format(fmt).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::TimeDelta;
