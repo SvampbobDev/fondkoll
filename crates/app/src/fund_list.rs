@@ -93,6 +93,8 @@ fn row(ui: &mut Ui, f: &FundView, is_selected: bool) -> bool {
     let background = ui.painter().add(Shape::Noop);
     let response = ui
         .scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
+            // Selectable text would take the click from the row.
+            ui.style_mut().interaction.selectable_labels = false;
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .show(ui, |ui| {
@@ -238,5 +240,59 @@ mod tests {
         assert_eq!(state.order, ListOrder::Yours);
         assert_eq!(state.tab, crate::ui::DetailTab::History);
         assert_eq!(state.selected, Some(ISINS[0].parse().unwrap()));
+    }
+
+    /// Runs one frame of the list and returns the fund it reports clicked.
+    fn list_frame(ctx: &egui::Context, funds: &[FundView], events: Vec<egui::Event>) -> Option<Isin> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 400.0))),
+            events,
+            ..Default::default()
+        };
+        let mut clicked = None;
+        let listed: Vec<&FundView> = funds.iter().collect();
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut order = ListOrder::Yours;
+            clicked = show(ui, &listed, None, &mut order);
+        });
+        out.textures_delta.clear();
+        clicked
+    }
+
+    #[test]
+    fn clicking_a_fund_name_selects_the_fund() {
+        let funds = vec![fund(0, "Alpha", Some(0.01)), fund(1, "Beta", Some(-0.02))];
+        let ctx = egui::Context::default();
+        let pos = text_position(&ctx, &funds, "Beta");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        list_frame(&ctx, &funds, vec![egui::Event::PointerMoved(pos), press(true)]);
+        let clicked = list_frame(&ctx, &funds, vec![press(false)]);
+        assert_eq!(clicked, Some(funds[1].isin));
+    }
+
+    /// The centre of the first text shape that reads `text`.
+    fn text_position(ctx: &egui::Context, funds: &[FundView], text: &str) -> egui::Pos2 {
+        let listed: Vec<&FundView> = funds.iter().collect();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 400.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut order = ListOrder::Yours;
+            show(ui, &listed, None, &mut order);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.rect.center().to_vec2()),
+                _ => None,
+            })
+            .expect("text drawn")
     }
 }
