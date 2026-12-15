@@ -306,6 +306,9 @@ impl Engine {
 
     /// Run one update. `publish` is called with progress snapshots.
     pub async fn step(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> StepOutcome {
+        if self.status.last_update.is_none() {
+            self.show_stored(now, publish);
+        }
         self.ensure_holdings(now, publish).await;
         let more_work = self.resolve_some(publish).await;
         self.update_navs(now, publish).await;
@@ -328,6 +331,25 @@ impl Engine {
         StepOutcome {
             more_work: more_work || more_history || more_daily,
         }
+    }
+
+    /// Before the first network call: publish what the database already has
+    /// (each fund's last NAV, its accuracy history and tuning, its tested
+    /// valuation points and today's stored curve), so the window is not empty
+    /// while the first update
+    /// fetches. The UI shows the curve's last point until a live estimate
+    /// replaces it (`FundView::stored_estimate`).
+    fn show_stored(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        for i in 0..self.funds.len() {
+            if self.funds[i].last_nav.is_none() {
+                let isin = self.funds[i].spec.isin;
+                self.funds[i].last_nav = self.stored_nav(&isin, today, None);
+            }
+        }
+        self.update_accuracy(now);
+        self.load_valuation_fits();
+        publish(Arc::new(self.snapshot(now)));
     }
 
     // ---------------------------------------------------------------- scheduling
@@ -509,6 +531,83 @@ mod tests {
 
     fn t(s: &str) -> DateTime<Utc> {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn the_first_snapshot_shows_what_is_stored() {
+        use fondkoll_core::NavPoint;
+        use fondkoll_data::{FinalEstimate, IntradayPoint, ResidualPart};
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            r#"
+            data_dir = "{}"
+            [[fund]]
+            isin = "SE0000538944"
+            name = "Tech"
+            valuation_point = "16:00 Europe/Stockholm"
+            "#,
+            dir.path().display().to_string().replace('\\', "/")
+        );
+        let cfg = Config::from_toml(&toml).unwrap();
+        let mut e = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());
+        let isin: Isin = "SE0000538944".parse().unwrap();
+        let store = &e.sources.store;
+        let nav = |date: &str, value| NavPoint {
+            date: date.parse().unwrap(),
+            value,
+            currency: Currency::SEK,
+        };
+        store
+            .put_navs(&isin, "test", &[nav("2026-12-11", 100.0), nav("2026-12-14", 101.0)])
+            .unwrap();
+        store
+            .put_final(
+                &isin,
+                &FinalEstimate {
+                    nav_date: "2026-12-14".parse().unwrap(),
+                    estimated: 0.009,
+                    actual: Some(0.01),
+                    confidence: 0.8,
+                    coverage: 1.0,
+                    residual: ResidualPart::default(),
+                    replayed: false,
+                    scale: 1.0,
+                    no_nav: false,
+                },
+            )
+            .unwrap();
+        let point = |ts: &str, r| IntradayPoint {
+            ts: t(ts),
+            nav_return: r,
+            base_return: r,
+            fx_return: 0.0,
+            coverage: 0.95,
+            confidence: 0.7,
+            backfilled: false,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        // Before Monday's 16:00 valuation point, then two after it.
+        let points = [
+            point("2026-12-14T14:00:00Z", 0.03),
+            point("2026-12-15T09:00:00Z", 0.01),
+            point("2026-12-15T10:00:00Z", 0.02),
+        ];
+        store.put_intraday(&isin, &points).unwrap();
+
+        let published = std::sync::Mutex::new(Vec::new());
+        e.show_stored(t("2026-12-15T11:00:00Z"), &|s| published.lock().unwrap().push(s));
+
+        let published = published.into_inner().unwrap();
+        assert_eq!(published.len(), 1, "one snapshot, before any network call");
+        let f = &published[0].funds[0];
+        assert_eq!(f.last_nav.as_ref().map(|n| n.date), "2026-12-14".parse().ok());
+        assert_eq!(f.accuracy.as_ref().map(|a| a.days.len()), Some(1));
+        assert!(f.estimate.is_none());
+        let stored = f.stored_estimate().expect("the last point since the valuation point");
+        assert_eq!(stored.ts, t("2026-12-15T10:00:00Z"));
+        assert_eq!(f.series.len(), 2, "the point before the valuation point is not today's");
     }
 
     #[test]

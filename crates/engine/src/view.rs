@@ -63,6 +63,14 @@ pub struct FundView {
     pub valuation_fit: Option<ValuationFitView>,
 }
 
+impl FundView {
+    /// Until the first live estimate: the latest one stored since the
+    /// valuation point, from an earlier update or run. Shown marked as such.
+    pub fn stored_estimate(&self) -> Option<&IntradayPoint> {
+        self.estimate.is_none().then(|| self.series.last()).flatten()
+    }
+}
+
 /// How the fund's current valuation setting compares with the alternatives.
 #[derive(Debug, Clone)]
 pub struct ValuationFitView {

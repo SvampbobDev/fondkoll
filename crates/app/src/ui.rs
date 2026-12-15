@@ -135,12 +135,13 @@ impl Sort {
     /// The value sorted on; funds without one go last.
     fn key(self, f: &FundView) -> Option<f64> {
         let e = f.estimate.as_ref();
+        let stored = f.stored_estimate();
         match self {
             Sort::Name => None,
-            Sort::Estimate => e.map(|e| e.base_return),
-            Sort::NavCurrency => e.map(|e| e.nav_return),
-            Sort::Fx => e.map(|e| e.fx_contribution),
-            Sort::Coverage => e.map(|e| e.coverage),
+            Sort::Estimate => e.map(|e| e.base_return).or(stored.map(|p| p.base_return)),
+            Sort::NavCurrency => e.map(|e| e.nav_return).or(stored.map(|p| p.nav_return)),
+            Sort::Fx => e.map(|e| e.fx_contribution).or(stored.map(|p| p.fx_return)),
+            Sort::Coverage => e.map(|e| e.coverage).or(stored.map(|p| p.coverage)),
             Sort::Confidence => e.map(|e| e.confidence.score),
             Sort::TypicalError => f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error),
         }
@@ -409,13 +410,23 @@ impl FondkollApp {
                             ui.label(format!("{:.0}%", e.coverage * 100.0));
                             confidence_label(ui, e);
                         }
-                        None => {
-                            let text = f.problem.as_deref().unwrap_or("waiting for data…");
-                            ui.label(RichText::new("–").color(MUTED)).on_hover_text(text);
-                            for _ in 0..4 {
+                        None => match f.stored_estimate() {
+                            Some(p) => {
+                                let hover = stored_note(p.ts);
+                                ui.label(signed(p.base_return, 2).color(MUTED)).on_hover_text(&hover);
+                                ui.label(signed(p.nav_return, 2).color(MUTED)).on_hover_text(&hover);
+                                ui.label(signed(p.fx_return, 2).color(MUTED)).on_hover_text(&hover);
+                                ui.label(RichText::new(format!("{:.0}%", p.coverage * 100.0)).color(MUTED));
                                 ui.label("");
                             }
-                        }
+                            None => {
+                                let text = f.problem.as_deref().unwrap_or("waiting for data…");
+                                ui.label(RichText::new("–").color(MUTED)).on_hover_text(text);
+                                for _ in 0..4 {
+                                    ui.label("");
+                                }
+                            }
+                        },
                     }
                     match f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error) {
                         Some(te) => ui
@@ -427,14 +438,22 @@ impl FondkollApp {
                         Some(h) => ui.label(format!("{} {}", h.source_id, h.as_of)),
                         None => ui.label(RichText::new("none").color(MUTED)),
                     };
-                    match &f.estimate {
-                        Some(e) => ui.label(local(e.at, "%H:%M")),
-                        None => ui.label(""),
+                    match (&f.estimate, f.stored_estimate()) {
+                        (Some(e), _) => ui.label(local(e.at, "%H:%M")),
+                        (None, Some(p)) => ui
+                            .label(RichText::new(local(p.ts, "%H:%M")).color(MUTED))
+                            .on_hover_text(stored_note(p.ts)),
+                        (None, None) => ui.label(""),
                     };
                     ui.end_row();
                 }
             });
     }
+}
+
+/// Says that an estimate is the last stored one, not live.
+fn stored_note(at: DateTime<Utc>) -> String {
+    format!("Last stored estimate, from {}. Updating…", local(at, "%a %H:%M"))
 }
 
 /// Name, headline estimate and the facts behind it.
@@ -477,9 +496,29 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
                 });
             });
         }
-        None => {
-            ui.label(RichText::new("No estimate yet").size(20.0).color(MUTED));
-        }
+        None => match f.stored_estimate() {
+            Some(p) => {
+                ui.horizontal(|ui| {
+                    ui.label(signed(p.base_return, 2).size(32.0).strong().color(MUTED));
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "in {} · {} in {} · FX {}",
+                                f.base_currency,
+                                pct(p.nav_return, 2),
+                                f.nav_currency,
+                                pct(p.fx_return, 2)
+                            ))
+                            .color(MUTED),
+                        );
+                        ui.label(RichText::new(stored_note(p.ts)).color(AMBER));
+                    });
+                });
+            }
+            None => {
+                ui.label(RichText::new("No estimate yet").size(20.0).color(MUTED));
+            }
+        },
     }
 
     ui.horizontal_wrapped(|ui| {

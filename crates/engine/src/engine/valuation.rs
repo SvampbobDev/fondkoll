@@ -54,8 +54,8 @@ impl Engine {
     /// past days (as far as 15-minute bars reach) are replayed at each
     /// candidate without tuning, and each candidate is scored against the
     /// published NAV returns.
-    pub(super) async fn fit_valuation_points(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
-        let today = now.date_naive();
+    /// Each fund's stored test result, read once.
+    pub(super) fn load_valuation_fits(&mut self) {
         for f in &mut self.funds {
             if !f.fit_loaded {
                 f.fit_loaded = true;
@@ -68,6 +68,11 @@ impl Engine {
                     .and_then(|s| ValuationFit::decode(&s));
             }
         }
+    }
+
+    pub(super) async fn fit_valuation_points(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
+        let today = now.date_naive();
+        self.load_valuation_fits();
         let due = |f: &FundState| match &f.fit {
             None => true,
             Some(fit) => fit.get(&f.setting()).is_none() || today - fit.scored_on >= FIT_INTERVAL,
