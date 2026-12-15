@@ -49,7 +49,7 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   running program, not overwriting it) and moves the new one in; `remove_old` deletes `.old` at the next start.
 * `Updater` checks 20 s after start and then daily, if `[update] check` is on. States: `Available` (with
   `installable`) → `Downloading` → `Ready`; `CheckFailed` stays quiet (hover on the version label), `Failed`
-  (install) shows in the status bar. Debug builds only notify.
+  (install) shows in the top bar. Debug builds only notify.
 * `app/src/update.rs`: the status-bar notice (Update / What's new / Restart) and the clickable version label.
   Restart starts the program again from the path captured at start, with the same arguments, and closes this one.
 * Publishing: create and publish a release on GitHub with a new tag `vX.Y.Z`. `.github/workflows/release.yml`
@@ -145,7 +145,7 @@ call's outcome in the shared `HealthLog` (not found and not covered count as ans
 flagged). The snapshot copies it into `EngineStatus::sources`. Error texts are safe to show: `DataError` redacts
 credential query parameters (`http::redact_url`).
 
-The window keeps its size, position, selected fund, tab and overview sort in `<data_dir>/window.ron` (eframe `persistence`,
+The window keeps its size, position, selected fund, tab and fund-list order in `<data_dir>/window.ron` (eframe `persistence`,
 `FondkollApp::save` and `UiState` in `app/src/ui.rs`; egui's own memory, such as open sections, is kept there too).
 
 Schema changes: **append** a new SQL string to `MIGRATIONS`; never edit an existing one. `schema_version` is the
@@ -191,8 +191,13 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 
 ## UI
 
-* `app/src/ui.rs`: `FondkollApp` — status bar, overview grid (config order, or sorted by a clicked column:
-  `Sort`, `sorted_funds`), and the fund detail: a header (headline estimate,
+* `app/src/theme.rs`: the look. Every colour (`BACKGROUND`, `SURFACE`, `UP`, `DOWN`, `ACCENT`…), text size and the font
+  (Bahnschrift, read from the Windows fonts folder at start, egui's default if missing), applied to egui's style once
+  (`apply`). Other modules use these names, never literal colours. `semibold` sets Bahnschrift's weight.
+* `app/src/fund_list.rs`: the left panel: one row per fund (`show`), its order (`ListOrder`: config, today's move,
+  name; `ordered`) and which fund is shown (`selected`: the remembered one, else the first listed).
+* `app/src/ui.rs`: `FondkollApp` — the top bar (`top_bar`; activity, next update and open markets in the hover of
+  "Updated …", problems in a window behind a warning mark), the fund list panel, and the fund detail: a header (headline estimate,
   holdings, last NAV, proxy model) over four tabs: **Today** (intraday `chart`, `contributors`, breakdowns),
   **Holdings**, **History** and **Accuracy** (`accuracy`: charts and table of finals vs. NAVs).
 * `app/src/holdings.rs`: the Holdings tab — every holding of today's estimate (`EstimateView::holdings`, one
@@ -211,7 +216,7 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   `[[fund]]` order through `ConfigDocument::order_funds`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
-* `app/src/sources.rs`: the Sources window (status bar button): per source and role, calls, failures, last answer
+* `app/src/sources.rs`: the Sources window (the top bar's sources dot): per source and role, calls, failures, last answer
   and last failure, from `EngineStatus::sources`.
 * `app/src/main.rs`: argument parsing, config loading, `--once`, `--export <folder>`.
 * `app/src/logging.rs`: logging to stderr (`FONDKOLL_LOG`, default `info`) and, for the window app, a daily file in

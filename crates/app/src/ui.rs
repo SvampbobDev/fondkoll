@@ -480,10 +480,18 @@ fn today(ui: &mut Ui, f: &FundView) {
     chart(ui, f);
     ui.add_space(8.0);
     if let Some(e) = &f.estimate {
-        ui.columns(2, |cols| {
-            contributors(&mut cols[0], e);
-            breakdowns(&mut cols[1], f, e);
-        });
+        // Side by side only where both tables fit; beside the fund list they
+        // would overlap, so they stack.
+        if ui.available_width() >= 1100.0 {
+            ui.columns(2, |cols| {
+                contributors(&mut cols[0], e);
+                breakdowns(&mut cols[1], f, e);
+            });
+        } else {
+            contributors(ui, e);
+            ui.add_space(12.0);
+            breakdowns(ui, f, e);
+        }
     }
 }
 

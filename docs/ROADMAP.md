@@ -12,18 +12,16 @@ its own.
 
 ## 2. Then: features
 
+* **A friendlier UI — L, in stages** (design: `docs/superpowers/specs/2026-12-15-ui-redesign-design.md`). For
+  regular fund savers who found the app on the website: plain by default, the technical figures one click away.
+  * **Look and layout — done.** The website's dark colours and Bahnschrift, the funds listed down the left beside the
+    chosen fund, a slim top bar.
+  * **Plain language and Swedish — M.** Plain wording (*official price* for NAV, *Quite sure* for High confidence),
+    all texts in translation files, English by default and Swedish to choose.
+  * **First start — S.** A search box (*Which fund do you own?*) instead of an empty list.
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
-  and a portfolio total. New `[[fund]] units` setting, a column in the overview and a total row. Before the UI work
-  below, since it changes the overview that work reshapes.
-* **A friendlier UI — L, in three parts.** The window is built for someone who knows the model: small grey text,
-  dense rows of figures, terms like R², RMSE and exchange codes (XNAS), and a first start that opens on an empty
-  list. Settle the visual direction first, then:
-  * **First run — S.** A guided start that adds the first fund, instead of an empty list.
-  * **Readability — M.** Larger type and more space, plain-language labels with the technical figures one click
-    away.
-  * **Layout — M.** A clearer overview and fund detail.
-
-  Mostly `app/src/ui.rs` and `app/src/settings.rs`; update `docs/USER_GUIDE.md` and the website screenshot.
+  and a portfolio total. New `[[fund]] units` setting, the amount in the fund list and the fund's header, and a
+  total. After the redesign, since it places these in the new layout.
 
 ## 3. Measure before building
 

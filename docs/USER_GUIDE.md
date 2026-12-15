@@ -22,53 +22,42 @@ It installs Fondkoll for your user only, without asking for administrator rights
 `%APPDATA%\fondkoll` (settings) and `%LOCALAPPDATA%\fondkoll` (history and logs) to remove them too. The program also
 comes on its own, `fondkoll-windows-x86_64.exe`, to run from any folder without installing.
 
-Either way, the app updates itself: when a new version is out, the status bar offers it. Windows may warn that the
+Either way, the app updates itself: when a new version is out, the top bar offers it. Windows may warn that the
 program is from an unknown publisher, since it is not code-signed: choose *More info → Run anyway*.
 
 Settings are kept in `%APPDATA%\fondkoll\fondkoll.toml`. If you used an older version with a `fondkoll.toml` next to
 the program, it is moved there the first time the new version starts, and the old file is renamed
 `fondkoll.toml.moved`.
 
-## Status bar (top)
+## Top bar
 
 | Item | Meaning |
 |---|---|
-| Spinner and text | What the app is fetching right now, e.g. holdings or prices. |
-| **Updated 30 s ago** | When the last update finished. |
-| **next 14:32:00** | When the next update runs. While a market your funds invest in is open, updates come every *Update every* seconds (Settings → General); otherwise the app waits for the next market open or valuation point. |
-| **Open: XNYS, XSTO…** | Stock exchanges trading right now that matter for your funds, by their exchange code (XSTO is Stockholm, XNYS New York, XNAS Nasdaq). **All relevant markets closed** means no holding can move until one opens. |
+| **Updated 30 s ago** | When the last update finished. A spinner before it means an update is running. Hover for what the app is fetching right now, when the next update runs, and which stock exchanges that matter for your funds are open, by their exchange code (XSTO is Stockholm, XNYS New York, XNAS Nasdaq). While one is open, updates come every *Update every* seconds (Settings → General); otherwise the app waits for the next market open or valuation point. **All relevant markets closed** means no holding can move until one opens. |
 | **Version x available** | A new release exists. **Update** downloads and installs it, then **Restart** starts the new version. **What's new** opens the release notes. |
+| **⚠ 2** | Appears when something went wrong, with the number of problems. Click it to read them (below). |
+| **Dot** | The data sources: green while all of them answer, amber when one has stopped. Click it for the Sources window (below). |
 | **v0.x.y** | The version you are running. Click it to check for updates now. |
-| **Sources** | Opens the Sources window (below). It turns amber with a count, e.g. *Sources (1 failing)*, when a data source has stopped answering. |
+| **Add fund** | Opens Settings on the fund search. |
 | **Refresh** | Update now instead of waiting. |
 | **Settings** | Funds, data sources and API keys. The config file in use is shown at the bottom of the Settings window. |
 
-### Problems (bottom)
+### Problems
 
-When something goes wrong, for example a source fails or a fund's holdings cannot be found, an amber
-**Problems (n)** bar appears at the bottom of the window. Open it to read the messages, newest first. The app keeps
-running with the data it has.
+When something goes wrong, for example a source fails or a fund's holdings cannot be found, an amber **⚠** mark with
+a count appears in the top bar. Click it to read the messages, newest first. The app keeps running with the data it
+has.
 
-## Overview (one row per fund)
+## Fund list (left)
 
-Click a fund's name to show it in the detail below. Click a column title to sort; click again to reverse and a
-third time to go back to the order set in Settings.
+One row per fund: its name, **today's estimated move** in your own currency (*Show results in*, Settings → General),
+and under it the **confidence**: High, Medium or Low, how much to trust the estimate (see [Confidence](#confidence)).
+Click a fund to show it on the right. **Sort** above the list orders the funds as in Settings, by today's move
+(highest first) or by name. Drag the list's edge to make it wider or narrower.
 
-| Column | Meaning |
-|---|---|
-| **Fund** | The fund's name. |
-| **Estimate** | Today's estimated move in your own currency (*Show results in*, Settings → General). This is the main number. |
-| **In NAV ccy** | The same move in the currency the fund publishes its NAV in. Equal to *Estimate* when the two currencies are the same. |
-| **FX** | How much of the *Estimate* comes from exchange rates rather than share prices. For example, a fund full of US shares rises in kronor when the dollar strengthens, even if the shares are flat. |
-| **Coverage** | How much of the fund (by weight) has a known move right now: priced from its own or another listing, moved with a proxy, cash, or on a market that has not opened. The rest is estimated by a model (see *Modelled part*). |
-| **Confidence** | High, Medium or Low: how much to trust the estimate. Hover for the score. See [Confidence](#confidence). |
-| **Typical error** | How far the final estimates have been from the published NAVs lately, e.g. *±0.15%*. Shown once the fund has a track record. See [Accuracy](#accuracy-tab). |
-| **Holdings** | Where the holdings came from and their date, e.g. *fi_se 2026-09-30*. *none* means no holdings were found and the fund is estimated from the proxy model. |
-| **Updated** | Time of the latest estimate. |
-
-Right after start, the funds show their last stored estimate in grey until the first update has fetched new prices,
-usually within half a minute; hover over one for when it is from. A dash (**–**) instead of an estimate means there
-is no estimate yet; hover over it for the reason, often *waiting for data…*.
+Right after start, the funds show their last stored estimate in grey, marked *Updating…*, until the first update has
+fetched new prices, usually within half a minute; hover over one for when it is from. A dash (**–**) instead of an
+estimate means there is no estimate yet; hover over it for the reason, often *waiting for data…*.
 
 ## Fund detail
 
@@ -77,11 +66,19 @@ is no estimate yet; hover over it for the reason, often *waiting for data…*.
 - **Name and ISIN**. The ISIN is the fund's international identification number. An amber **hedged** tag means the
   share class hedges currency risk, so the holdings' currency moves against the fund's own currency are left out.
 - An amber line under the name describes a problem with this fund, if there is one.
-- **The big number** is today's estimate in your currency. The line next to it repeats it in the NAV currency and
-  shows the FX part, then **Coverage**, **Confidence** and **typical error**. Here the typical error is adjusted for
-  today: it is larger than usual when less of the fund is priced than on a normal day.
+- **The big number** is today's estimate in your currency. The line next to it repeats it in the currency the fund
+  publishes its NAV in (the same number when the two currencies are the same) and shows the **FX** part: how much of
+  the move comes from exchange rates rather than share prices. For example, a fund full of US shares rises in kronor
+  when the dollar strengthens, even if the shares are flat.
+- **Coverage** is how much of the fund (by weight) has a known move right now: priced from its own or another listing,
+  moved with a proxy, cash, or on a market that has not opened. The rest is estimated by a model (see *Modelled
+  part*). Then **Confidence**, and the **typical error**, adjusted for today: it is larger than usual when less of the
+  fund is priced than on a normal day.
 - **Measured from Mon 14 Dec 16:00**: the previous valuation point, where today's estimate starts from zero.
 - **estimate for the NAV of Tue 15 Dec 16:00**: the valuation point this estimate is for.
+- **updated 16:13**: the time of the latest estimate.
+- **tracking error ±0.37%**: how far the final estimates have been from the published NAVs lately, without today's
+  adjustment. Shown once the fund has a track record. See [Accuracy](#accuracy-tab).
 - **Holdings:** the kind of source (regulatory filing, issuer file, aggregator, manual file or proxy model), its id,
   the date of the holdings, the number of positions, how much of the fund the holdings list covers (**disclosed**),
   and how much of it has been matched to a tradable symbol (**mapped to symbols**). *n still to look up* means symbol
@@ -215,8 +212,8 @@ This tab shows how close they have been.
 - **n of m days replayed**: days reconstructed afterwards from 15-minute or hourly price history with today's
   holdings, because the app was not running then. They let a new fund get a track record straight away, but they
   are less exact than days the app followed live.
-- **tracking error ±x%**: the recent typical miss, with recent days weighing more. This is the *Typical error* in the
-  overview. *n% of a typical day's move* compares it with how much the fund usually moves in a day; that ratio feeds
+- **tracking error ±x%**: the recent typical miss, with recent days weighing more. This is the *tracking error* in the
+  fund's header. *n% of a typical day's move* compares it with how much the fund usually moves in a day; that ratio feeds
   the confidence score.
 - **whole estimate tuned ×1.03**: the estimates have been consistently a little too small or too large, so they are
   scaled by this factor. This mostly corrects for holdings that have changed since the holdings list was published.
@@ -268,7 +265,7 @@ small next to its daily swings.
 
 ## Sources window
 
-Opened from **Sources** in the status bar. One row per data source and what it is used for, counted since the app
+Opened from the sources dot in the top bar. One row per data source and what it is used for, counted since the app
 started.
 
 | Column | Meaning |
@@ -294,8 +291,8 @@ file.
 
 ### Funds
 
-Your funds, with their ISIN, NAV currency and valuation point. **↑** and **↓** change the order (the overview uses
-it unless you sort by a column), **Edit** changes a fund and **Remove** takes it out.
+Your funds, with their ISIN, NAV currency and valuation point. **↑** and **↓** change the order (the fund list uses it
+unless you choose another order under **Sort**), **Edit** changes a fund and **Remove** takes it out.
 
 **Add a fund**: search Avanza by name or ISIN and pick the fund to fill in its details, or click **Enter manually**.
 The fund editor has:
