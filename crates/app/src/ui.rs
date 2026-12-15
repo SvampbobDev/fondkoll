@@ -178,8 +178,8 @@ impl eframe::App for FondkollApp {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if snap.funds.is_empty() {
                     ui.add_space(20.0);
-                    ui.label("No funds configured.");
-                    if ui.button("Add a fund…").clicked() {
+                    ui.label(t!("empty-no-funds"));
+                    if ui.button(t!("empty-add-fund")).clicked() {
                         self.settings.open_add_fund(&self.engine);
                     }
                     return;
@@ -189,10 +189,10 @@ impl eframe::App for FondkollApp {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         for (t, label) in [
-                            (DetailTab::Today, "Today"),
-                            (DetailTab::Holdings, "Holdings"),
-                            (DetailTab::History, "History"),
-                            (DetailTab::Accuracy, "Accuracy"),
+                            (DetailTab::Today, t!("tab-today")),
+                            (DetailTab::Holdings, t!("tab-owns")),
+                            (DetailTab::History, t!("tab-history")),
+                            (DetailTab::Accuracy, t!("tab-accuracy")),
                         ] {
                             let text = RichText::new(label);
                             let text = if self.tab == t {
@@ -260,31 +260,35 @@ impl FondkollApp {
                 ui.spinner();
             }
             let updated = match s.last_update {
-                Some(t) => format!("Updated {}", ago(t)),
-                None => "Not updated yet".to_owned(),
+                Some(t) => t!("top-updated", when = ago(t)),
+                None => t!("top-not-updated"),
             };
             ui.label(RichText::new(updated).color(MUTED))
                 .on_hover_text(updated_hover(s.activity.as_deref(), s.next_update, &s.open_markets));
             crate::update::notice(ui, &self.updater);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .button("Settings")
-                    .on_hover_text("Funds, sources, API keys")
+                    .button(t!("top-settings"))
+                    .on_hover_text(t!("top-settings-hover"))
                     .clicked()
                 {
                     self.settings.open(&self.engine);
                 }
-                if ui.button("Refresh").on_hover_text("Update now").clicked() {
+                if ui
+                    .button(t!("top-refresh"))
+                    .on_hover_text(t!("top-refresh-hover"))
+                    .clicked()
+                {
                     self.engine.refresh();
                 }
-                if ui.button("Add fund").clicked() {
+                if ui.button(t!("top-add-fund")).clicked() {
                     self.settings.open_add_fund(&self.engine);
                 }
                 crate::update::version_label(ui, &self.updater);
                 crate::sources::button(ui, &s.sources, &mut self.show_sources);
                 if !s.errors.is_empty() {
                     let mark = RichText::new(format!("⚠ {}", s.errors.len())).color(AMBER);
-                    if ui.button(mark).on_hover_text("Problems in the last updates").clicked() {
+                    if ui.button(mark).on_hover_text(t!("top-problems-hover")).clicked() {
                         self.show_problems = !self.show_problems;
                     }
                 }
@@ -300,7 +304,8 @@ fn problems_window(ctx: &egui::Context, errors: &[String], open: &mut bool) {
         *open = false;
         return;
     }
-    egui::Window::new("Problems")
+    egui::Window::new(t!("problems-title"))
+        .id(egui::Id::unique("problems_window"))
         .open(open)
         .resizable(true)
         .show(ctx, |ui| {
@@ -320,19 +325,19 @@ fn updated_hover(activity: Option<&str>, next: Option<DateTime<Utc>>, open: &[St
         lines.push(a.to_owned());
     }
     if let Some(t) = next {
-        lines.push(format!("Next update {}", local(t, "%H:%M:%S")));
+        lines.push(t!("top-next-update", time = locale::time_secs(t)));
     }
     if open.is_empty() {
-        lines.push("All relevant markets closed".to_owned());
+        lines.push(t!("top-markets-closed"));
     } else {
-        lines.push(format!("Open: {}", open.join(", ")));
+        lines.push(t!("top-markets-open", markets = open.join(", ")));
     }
     lines.join("\n")
 }
 
 /// Says that an estimate is the last stored one, not live.
 pub(crate) fn stored_note(at: DateTime<Utc>) -> String {
-    format!("Last stored estimate, from {}. Updating…", local(at, "%a %H:%M"))
+    t!("header-stored", time = locale::day_time(at))
 }
 
 /// A secondary line of the fund header.
@@ -985,18 +990,17 @@ fn bucket_table(ui: &mut Ui, title: &str, rows: impl Iterator<Item = (String, Bu
         });
 }
 
-/// "High confidence" and the like, in its colour.
-pub(crate) fn confidence_text(e: &EstimateView) -> RichText {
-    let (text, color) = match e.confidence.level {
-        ConfidenceLevel::High => ("High", GREEN),
-        ConfidenceLevel::Medium => ("Medium", AMBER),
-        ConfidenceLevel::Low => ("Low", RED),
-    };
-    RichText::new(format!("{text} confidence")).color(color)
+/// How sure an estimate is, in plain words and its colour.
+pub(crate) fn sure_text(level: ConfidenceLevel) -> RichText {
+    match level {
+        ConfidenceLevel::High => RichText::new(t!("sure-high")).color(GREEN),
+        ConfidenceLevel::Medium => RichText::new(t!("sure-medium")).color(AMBER),
+        ConfidenceLevel::Low => RichText::new(t!("sure-low")).color(RED),
+    }
 }
 
 fn confidence_label(ui: &mut Ui, e: &EstimateView) {
-    ui.label(confidence_text(e))
+    ui.label(sure_text(e.confidence.level))
         .on_hover_text(format!("Score {:.2}", e.confidence.score));
 }
 
@@ -1039,8 +1043,15 @@ mod tests {
         let next = Utc.with_ymd_and_hms(2026, 12, 15, 16, 30, 0).unwrap();
         let text = updated_hover(Some("Fetching prices"), Some(next), &["XSTO".into(), "XNAS".into()]);
         assert!(text.contains("Fetching prices"));
-        assert!(text.contains(&format!("Next update {}", local(next, "%H:%M:%S"))));
-        assert!(text.contains("Open: XSTO, XNAS"));
-        assert!(updated_hover(None, None, &[]).contains("All relevant markets closed"));
+        assert!(text.contains(&format!("Next update at {}", locale::time_secs(next))));
+        assert!(text.contains("Markets open now: XSTO, XNAS"));
+        assert!(updated_hover(None, None, &[]).contains("No markets the funds trade on are open"));
+    }
+
+    #[test]
+    fn sure_words() {
+        assert_eq!(sure_text(ConfidenceLevel::High).text(), "Quite sure");
+        assert_eq!(sure_text(ConfidenceLevel::Medium).text(), "Fairly sure");
+        assert_eq!(sure_text(ConfidenceLevel::Low).text(), "Unsure");
     }
 }

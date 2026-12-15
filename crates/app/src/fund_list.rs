@@ -6,7 +6,7 @@ use fondkoll_core::Isin;
 use fondkoll_engine::FundView;
 
 use crate::theme::{ACCENT, LIST_MOVE, LIST_NAME, SECONDARY, SMALL, SURFACE, semibold};
-use crate::ui::{confidence_text, signed, stored_note};
+use crate::ui::{signed, stored_note, sure_text};
 
 /// The order of the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -23,11 +23,11 @@ pub(crate) enum ListOrder {
 impl ListOrder {
     const ALL: [ListOrder; 3] = [ListOrder::Yours, ListOrder::Move, ListOrder::Name];
 
-    fn label(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            ListOrder::Yours => "Your order",
-            ListOrder::Move => "Today's move",
-            ListOrder::Name => "Name",
+            ListOrder::Yours => t!("list-order-yours"),
+            ListOrder::Move => t!("list-order-move"),
+            ListOrder::Name => t!("list-order-name"),
         }
     }
 }
@@ -69,12 +69,12 @@ pub(crate) fn show(ui: &mut Ui, listed: &[&FundView], selected: Option<Isin>, or
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(18.0);
-        ui.label(RichText::new("Sort").size(SMALL).color(SECONDARY));
+        ui.label(RichText::new(t!("list-sort")).size(SMALL).color(SECONDARY));
         egui::ComboBox::from_id_salt("list_order")
-            .selected_text(order.label())
+            .selected_text(order.name())
             .show_ui(ui, |ui| {
                 for o in ListOrder::ALL {
-                    ui.selectable_value(order, o, o.label());
+                    ui.selectable_value(order, o, o.name());
                 }
             });
     });
@@ -123,15 +123,19 @@ fn row(ui: &mut Ui, f: &FundView, is_selected: bool) -> bool {
 fn row_content(ui: &mut Ui, f: &FundView) {
     const MOVE_WIDTH: f32 = 84.0;
     let (move_text, hover, second) = match (&f.estimate, f.stored_estimate()) {
-        (Some(e), _) => (semibold(signed(e.base_return, 2)), None, Some(confidence_text(e))),
+        (Some(e), _) => (
+            semibold(signed(e.base_return, 2)),
+            None,
+            Some(sure_text(e.confidence.level)),
+        ),
         (None, Some(p)) => (
             semibold(signed(p.base_return, 2)).color(SECONDARY),
             Some(stored_note(p.ts)),
-            Some(RichText::new("Updating…").color(SECONDARY)),
+            Some(RichText::new(t!("list-updating")).color(SECONDARY)),
         ),
         (None, None) => (
             RichText::new("–").color(SECONDARY),
-            Some(f.problem.clone().unwrap_or_else(|| "waiting for data…".to_owned())),
+            Some(f.problem.clone().unwrap_or_else(|| t!("list-waiting"))),
             None,
         ),
     };

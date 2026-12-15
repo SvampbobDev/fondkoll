@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[macro_use]
-#[expect(dead_code, unused_macros, reason = "the stage 2 tasks give every helper its callers")]
+#[expect(dead_code, reason = "the stage 2 tasks give every helper its callers")]
 mod i18n;
 mod fund_list;
 mod history;

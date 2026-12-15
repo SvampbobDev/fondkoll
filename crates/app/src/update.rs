@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText, Ui};
 use fondkoll_data::update::Release;
 use fondkoll_engine::{UpdateState, Updater};
 
-use crate::locale::local;
+use crate::locale::time;
 use crate::theme::{AMBER, GREEN, MUTED, RED};
 
 /// The notice shown while there is something to act on.
@@ -12,33 +12,33 @@ pub(crate) fn notice(ui: &mut Ui, updater: &Updater) {
     match updater.state() {
         UpdateState::Available { release, installable } => {
             ui.separator();
-            ui.label(RichText::new(format!("Version {} available", release.version)).color(AMBER));
+            ui.label(RichText::new(t!("update-available", version = release.version.to_string())).color(AMBER));
             if installable {
                 if ui
-                    .button("Update")
-                    .on_hover_text(format!("Download, check and install it\n\n{}", notes(&release)))
+                    .button(t!("update-install"))
+                    .on_hover_text(format!("{}\n\n{}", t!("update-install-hover"), notes(&release)))
                     .clicked()
                 {
                     updater.install();
                 }
             } else {
-                ui.hyperlink_to("Download", &release.url)
-                    .on_hover_text("This release cannot be installed from here; open its page");
+                ui.hyperlink_to(t!("update-download"), &release.url)
+                    .on_hover_text(t!("update-download-hover"));
             }
-            ui.hyperlink_to("What's new", &release.url)
+            ui.hyperlink_to(t!("update-whats-new"), &release.url)
                 .on_hover_text(notes(&release));
         }
         UpdateState::Downloading { version } => {
             ui.separator();
             ui.spinner();
-            ui.label(format!("Downloading {version}"));
+            ui.label(t!("update-downloading", version = version.to_string()));
         }
         UpdateState::Ready { version } => {
             ui.separator();
-            ui.label(RichText::new(format!("Version {version} installed")).color(GREEN));
+            ui.label(RichText::new(t!("update-installed", version = version.to_string())).color(GREEN));
             if ui
-                .button("Restart")
-                .on_hover_text("Start the new version now")
+                .button(t!("update-restart"))
+                .on_hover_text(t!("update-restart-hover"))
                 .clicked()
             {
                 restart(ui.ctx(), updater);
@@ -46,7 +46,7 @@ pub(crate) fn notice(ui: &mut Ui, updater: &Updater) {
         }
         UpdateState::Failed { message } => {
             ui.separator();
-            ui.label(RichText::new("Update failed").color(RED))
+            ui.label(RichText::new(t!("update-failed")).color(RED))
                 .on_hover_text(message);
         }
         UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate { .. } | UpdateState::CheckFailed { .. } => {}
@@ -57,20 +57,20 @@ pub(crate) fn notice(ui: &mut Ui, updater: &Updater) {
 pub(crate) fn version_label(ui: &mut Ui, updater: &Updater) {
     let text = RichText::new(format!("v{}", updater.current())).small().color(MUTED);
     if !updater.enabled() {
-        ui.label(text)
-            .on_hover_text("Update checks are off ([update] check in fondkoll.toml)");
+        ui.label(text).on_hover_text(t!("update-checks-off"));
         return;
     }
     let hover = match updater.state() {
-        UpdateState::Checking => "Checking for updates…".to_owned(),
-        UpdateState::UpToDate { checked } => {
+        UpdateState::Checking => t!("update-checking"),
+        UpdateState::UpToDate { checked } => t!("update-up-to-date", time = time(checked)),
+        UpdateState::CheckFailed { message } => {
             format!(
-                "Up to date (checked {}). Click to check again.",
-                local(checked, "%H:%M")
+                "{}\n{}",
+                t!("update-check-failed", error = message),
+                t!("update-click-to-retry")
             )
         }
-        UpdateState::CheckFailed { message } => format!("Update check failed: {message}\nClick to try again."),
-        _ => "Click to check for updates".to_owned(),
+        _ => t!("update-click-to-check"),
     };
     if ui
         .add(egui::Label::new(text).sense(egui::Sense::click()))
@@ -85,7 +85,7 @@ fn notes(r: &Release) -> String {
     const MAX: usize = 800;
     let notes = r.notes.trim();
     if notes.is_empty() {
-        return "No release notes".into();
+        return t!("update-no-notes");
     }
     match notes.char_indices().nth(MAX) {
         Some((i, _)) => format!("{}…", &notes[..i]),
