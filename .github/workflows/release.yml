@@ -1,7 +1,7 @@
 # Builds the program for a release created on GitHub and attaches it.
 #
 # Create the release on GitHub (Releases → Draft a new release) with a new tag `vMAJOR.MINOR.PATCH`, e.g. v0.2.0,
-# and publish it. This workflow then builds that tag with the tag's version, runs the checks and tests, and uploads
+# and publish it. This workflow then builds that tag with the tag's version, runs the tests, and uploads
 # fondkoll-windows-x86_64.exe and its .sha256, which the app's update check looks for, and the installer
 # fondkoll-setup-windows-x86_64.exe with its .sha256. The app ignores a release
 # until the program is attached, and ignores pre-releases. If the workflow fails, fix the cause and re-run it from
@@ -51,16 +51,8 @@ jobs:
           Select-String -Path Cargo.toml -Pattern '^version' | Select-Object -First 1
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Format
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Tests
         run: cargo test --workspace

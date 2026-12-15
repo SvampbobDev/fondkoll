@@ -50,10 +50,10 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 * `Updater` checks 20 s after start and then daily, if `[update] check` is on. States: `Available` (with
   `installable`) → `Downloading` → `Ready`; `CheckFailed` stays quiet (hover on the version label), `Failed`
   (install) shows in the top bar. Debug builds only notify.
-* `app/src/update.rs`: the status-bar notice (Update / What's new / Restart) and the clickable version label.
+* `app/src/update.rs`: the top-bar notice (Update / What's new / Restart) and the clickable version label.
   Restart starts the program again from the path captured at start, with the same arguments, and closes this one.
 * Publishing: create and publish a release on GitHub with a new tag `vX.Y.Z`. `.github/workflows/release.yml`
-  (on `windows-latest`) then sets the workspace version from the tag, runs fmt/clippy/tests, builds, and attaches
+  (on `windows-latest`) then sets the workspace version from the tag, runs the tests, builds, and attaches
   the exe and its `.sha256`, then the installer `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. Until the exe
   is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is only what
   local builds report.

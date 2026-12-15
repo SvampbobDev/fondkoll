@@ -1,4 +1,4 @@
-//! The update notice in the status bar and the restart into a new version.
+//! The update notice in the top bar and the restart into a new version.
 
 use eframe::egui::{self, RichText, Ui};
 use fondkoll_data::update::Release;
