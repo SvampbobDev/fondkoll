@@ -9,9 +9,6 @@ its own.
 * **Website download → installer — S.** Once a release with the installer is out, point the website's download
   buttons (`site/index.html`) at `fondkoll-setup-windows-x86_64.exe` instead of the plain program, and say on the
   page that it installs without admin rights.
-* **Code signing — decide.** Windows SmartScreen warns about an unsigned program from an unknown publisher until it
-  has a download reputation. A code-signing certificate (or Azure Trusted Signing) removes that but costs money
-  each year; the release workflow would sign the exe and the installer.
 
 ## 2. Then: features
 
@@ -56,6 +53,8 @@ These items are only worth building if a measurement shows they help.
 
 ## Done
 
+* Code signing: decided against. The program and installer stay unsigned, so Windows SmartScreen warns about
+  an unknown publisher; the user guide says how to run it anyway (*More info → Run anyway*).
 * App icon: a ring with an off-centre green dot (`assets/icon/`), in the program, its window, the installer
   and the website.
 * Windows installer: `installer/fondkoll.iss` (Inno Setup), per user without admin rights, Start menu shortcut and
