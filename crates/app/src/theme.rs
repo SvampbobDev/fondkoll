@@ -32,9 +32,7 @@ pub(crate) const MUTED: Color32 = SECONDARY;
 /// Text sizes in points.
 pub(crate) const BODY: f32 = 15.0;
 pub(crate) const SMALL: f32 = 13.0;
-#[expect(dead_code, reason = "used by the fund list, next in the redesign")]
 pub(crate) const LIST_NAME: f32 = 15.0;
-#[expect(dead_code, reason = "used by the fund list, next in the redesign")]
 pub(crate) const LIST_MOVE: f32 = 19.0;
 pub(crate) const HEADLINE: f32 = 42.0;
 pub(crate) const TITLE: f32 = 19.0;

@@ -13,6 +13,7 @@ use fondkoll_core::{Bucket, Candidate, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapshot, Updater};
 
+use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
 use crate::settings::Settings;
@@ -63,7 +64,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 history: HistoryView::default(),
                 holdings: HoldingsTable::default(),
                 show_sources: false,
-                sort: kept.sort,
+                order: kept.order,
                 fit_message: None,
             }))
         }),
@@ -104,73 +105,15 @@ fn start_updater(cfg: &Config, ctx: &egui::Context) -> Updater {
 /// stores both in `WINDOW_STATE_FILE`).
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-struct UiState {
-    selected: Option<Isin>,
-    tab: DetailTab,
-    sort: Option<(Sort, bool)>,
-}
-
-/// Overview columns the funds can be sorted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum Sort {
-    Name,
-    Estimate,
-    NavCurrency,
-    Fx,
-    Coverage,
-    Confidence,
-    TypicalError,
-}
-
-impl Sort {
-    /// The value sorted on; funds without one go last.
-    fn key(self, f: &FundView) -> Option<f64> {
-        let e = f.estimate.as_ref();
-        let stored = f.stored_estimate();
-        match self {
-            Sort::Name => None,
-            Sort::Estimate => e.map(|e| e.base_return).or(stored.map(|p| p.base_return)),
-            Sort::NavCurrency => e.map(|e| e.nav_return).or(stored.map(|p| p.nav_return)),
-            Sort::Fx => e.map(|e| e.fx_contribution).or(stored.map(|p| p.fx_return)),
-            Sort::Coverage => e.map(|e| e.coverage).or(stored.map(|p| p.coverage)),
-            Sort::Confidence => e.map(|e| e.confidence.score),
-            Sort::TypicalError => f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error),
-        }
-    }
-}
-
-/// The funds in display order: the config's, or by `sort` (ascending if the
-/// flag is set). Ties keep the config order.
-fn sorted_funds(funds: &[FundView], sort: Option<(Sort, bool)>) -> Vec<&FundView> {
-    let mut v: Vec<&FundView> = funds.iter().collect();
-    let Some((column, ascending)) = sort else { return v };
-    v.sort_by(|a, b| {
-        if column == Sort::Name {
-            let o = a.name.to_lowercase().cmp(&b.name.to_lowercase());
-            return if ascending { o } else { o.reverse() };
-        }
-        order_keys(column.key(a), column.key(b), ascending)
-    });
-    v
-}
-
-/// Compare two optional values; missing ones go last either way.
-fn order_keys(a: Option<f64>, b: Option<f64>, ascending: bool) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (Some(x), Some(y)) => {
-            let o = x.total_cmp(&y);
-            if ascending { o } else { o.reverse() }
-        }
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
+pub(crate) struct UiState {
+    pub(crate) selected: Option<Isin>,
+    pub(crate) tab: DetailTab,
+    pub(crate) order: ListOrder,
 }
 
 /// Sections of the fund detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-enum DetailTab {
+pub(crate) enum DetailTab {
     #[default]
     Today,
     Holdings,
@@ -188,8 +131,8 @@ struct FondkollApp {
     holdings: HoldingsTable,
     /// The Sources window is open.
     show_sources: bool,
-    /// Overview order: a column and ascending, or the config's order.
-    sort: Option<(Sort, bool)>,
+    /// The fund list's order.
+    order: ListOrder,
     /// What became of applying a suggested valuation point, per fund.
     fit_message: Option<(Isin, bool, String)>,
 }
@@ -199,7 +142,7 @@ impl eframe::App for FondkollApp {
         let state = UiState {
             selected: self.selected,
             tab: self.tab,
-            sort: self.sort,
+            order: self.order,
         };
         eframe::set_value(storage, eframe::APP_KEY, &state);
     }
@@ -223,6 +166,20 @@ impl eframe::App for FondkollApp {
                 });
             });
         }
+        let listed = fund_list::ordered(&snap.funds, self.order);
+        egui::Panel::left("funds")
+            .resizable(true)
+            .default_size(320.0)
+            .size_range(260.0..=480.0)
+            .frame(egui::Frame::new().fill(crate::theme::BACKGROUND))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    let shown = fund_list::selected(&listed, self.selected).map(|f| f.isin);
+                    if let Some(isin) = fund_list::show(ui, &listed, shown, &mut self.order) {
+                        self.selected = Some(isin);
+                    }
+                });
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if snap.funds.is_empty() {
@@ -233,14 +190,7 @@ impl eframe::App for FondkollApp {
                     }
                     return;
                 }
-                self.overview(ui, &snap);
-                ui.add_space(12.0);
-                ui.separator();
-                let selected = self
-                    .selected
-                    .and_then(|i| snap.funds.iter().find(|f| f.isin == i))
-                    .or(snap.funds.first());
-                if let Some(f) = selected {
+                if let Some(f) = fund_list::selected(&listed, self.selected) {
                     detail_header(ui, f);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -334,116 +284,10 @@ impl FondkollApp {
             });
         });
     }
-
-    /// A column title; a sortable one cycles through sorted, reversed and
-    /// the config's order on click.
-    fn overview_header(&mut self, ui: &mut Ui, title: &str, column: Option<Sort>) {
-        let Some(column) = column else {
-            ui.label(RichText::new(title).strong());
-            return;
-        };
-        let current = self.sort.filter(|(c, _)| *c == column);
-        let text = match current {
-            Some((_, true)) => format!("{title} ↑"),
-            Some((_, false)) => format!("{title} ↓"),
-            None => title.to_owned(),
-        };
-        let hint = "Sort; click again to reverse, a third time for the order in Settings";
-        if ui
-            .add(egui::Label::new(RichText::new(text).strong()).sense(egui::Sense::click()))
-            .on_hover_text(hint)
-            .clicked()
-        {
-            // Names A–Z first; numbers largest first.
-            let first = column == Sort::Name;
-            self.sort = match current {
-                None => Some((column, first)),
-                Some((_, a)) if a == first => Some((column, !first)),
-                Some(_) => None,
-            };
-        }
-    }
-
-    fn overview(&mut self, ui: &mut Ui, snap: &Snapshot) {
-        egui::Grid::new("overview")
-            .striped(true)
-            .num_columns(9)
-            .spacing([18.0, 6.0])
-            .show(ui, |ui| {
-                for (h, column) in [
-                    ("Fund", Some(Sort::Name)),
-                    ("Estimate", Some(Sort::Estimate)),
-                    ("In NAV ccy", Some(Sort::NavCurrency)),
-                    ("FX", Some(Sort::Fx)),
-                    ("Coverage", Some(Sort::Coverage)),
-                    ("Confidence", Some(Sort::Confidence)),
-                    ("Typical error", Some(Sort::TypicalError)),
-                    ("Holdings", None),
-                    ("Updated", None),
-                ] {
-                    self.overview_header(ui, h, column);
-                }
-                ui.end_row();
-                for f in sorted_funds(&snap.funds, self.sort) {
-                    let is_sel = self
-                        .selected
-                        .map_or(snap.funds.first().map(|x| x.isin) == Some(f.isin), |s| s == f.isin);
-                    if ui.selectable_label(is_sel, &f.name).clicked() {
-                        self.selected = Some(f.isin);
-                    }
-                    match &f.estimate {
-                        Some(e) => {
-                            ui.label(signed(e.base_return, 2).strong())
-                                .on_hover_text(format!("in {}", f.base_currency));
-                            ui.label(signed(e.nav_return, 2))
-                                .on_hover_text(format!("in {}", f.nav_currency));
-                            ui.label(signed(e.fx_contribution, 2));
-                            ui.label(format!("{:.0}%", e.coverage * 100.0));
-                            confidence_label(ui, e);
-                        }
-                        None => match f.stored_estimate() {
-                            Some(p) => {
-                                let hover = stored_note(p.ts);
-                                ui.label(signed(p.base_return, 2).color(MUTED)).on_hover_text(&hover);
-                                ui.label(signed(p.nav_return, 2).color(MUTED)).on_hover_text(&hover);
-                                ui.label(signed(p.fx_return, 2).color(MUTED)).on_hover_text(&hover);
-                                ui.label(RichText::new(format!("{:.0}%", p.coverage * 100.0)).color(MUTED));
-                                ui.label("");
-                            }
-                            None => {
-                                let text = f.problem.as_deref().unwrap_or("waiting for data…");
-                                ui.label(RichText::new("–").color(MUTED)).on_hover_text(text);
-                                for _ in 0..4 {
-                                    ui.label("");
-                                }
-                            }
-                        },
-                    }
-                    match f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error) {
-                        Some(te) => ui
-                            .label(format!("±{:.2}%", te * 100.0))
-                            .on_hover_text("Recent root-mean-square error of final estimates against published NAVs"),
-                        None => ui.label(RichText::new("–").color(MUTED)),
-                    };
-                    match &f.holdings {
-                        Some(h) => ui.label(format!("{} {}", h.source_id, h.as_of)),
-                        None => ui.label(RichText::new("none").color(MUTED)),
-                    };
-                    match (&f.estimate, f.stored_estimate()) {
-                        (Some(e), _) => ui.label(local(e.at, "%H:%M")),
-                        (None, Some(p)) => ui
-                            .label(RichText::new(local(p.ts, "%H:%M")).color(MUTED))
-                            .on_hover_text(stored_note(p.ts)),
-                        (None, None) => ui.label(""),
-                    };
-                    ui.end_row();
-                }
-            });
-    }
 }
 
 /// Says that an estimate is the last stored one, not live.
-fn stored_note(at: DateTime<Utc>) -> String {
+pub(crate) fn stored_note(at: DateTime<Utc>) -> String {
     format!("Last stored estimate, from {}. Updating…", local(at, "%a %H:%M"))
 }
 
@@ -1069,13 +913,18 @@ fn bucket_table(ui: &mut Ui, title: &str, rows: impl Iterator<Item = (String, Bu
         });
 }
 
-fn confidence_label(ui: &mut Ui, e: &EstimateView) {
+/// "High confidence" and the like, in its colour.
+pub(crate) fn confidence_text(e: &EstimateView) -> RichText {
     let (text, color) = match e.confidence.level {
         ConfidenceLevel::High => ("High", GREEN),
         ConfidenceLevel::Medium => ("Medium", AMBER),
         ConfidenceLevel::Low => ("Low", RED),
     };
-    ui.label(RichText::new(format!("{text} confidence")).color(color))
+    RichText::new(format!("{text} confidence")).color(color)
+}
+
+fn confidence_label(ui: &mut Ui, e: &EstimateView) {
+    ui.label(confidence_text(e))
         .on_hover_text(format!("Score {:.2}", e.confidence.score));
 }
 
@@ -1130,20 +979,5 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
         s.to_owned()
     } else {
         s.chars().take(n - 1).chain(std::iter::once('…')).collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_values_sort_last_both_ways() {
-        let keys = [Some(0.01), None, Some(-0.02), Some(0.03)];
-        for (ascending, want) in [(true, [2, 0, 3, 1]), (false, [3, 0, 2, 1])] {
-            let mut idx = [0, 1, 2, 3];
-            idx.sort_by(|&a, &b| order_keys(keys[a], keys[b], ascending));
-            assert_eq!(idx, want);
-        }
     }
 }

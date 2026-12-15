@@ -1386,6 +1386,7 @@ dependencies = [
  "fondkoll-data",
  "fondkoll-engine",
  "notify-rust",
+ "ron",
  "serde",
  "tempfile",
  "tokio",
