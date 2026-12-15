@@ -315,9 +315,18 @@ pub struct Settings {
     lookup: Lookup,
     show_secrets: bool,
     message: Option<(bool, String)>,
+    /// Focus the fund search the next time the Funds tab is drawn.
+    focus_search: bool,
 }
 
 impl Settings {
+    /// Open the window on the Funds tab with the fund search focused.
+    pub fn open_add_fund(&mut self, engine: &EngineHandle) {
+        self.open(engine);
+        self.tab = Some(Tab::Funds);
+        self.focus_search = true;
+    }
+
     /// Open the window, reading the config the engine runs with.
     pub fn open(&mut self, engine: &EngineHandle) {
         let path = engine
@@ -415,6 +424,7 @@ impl Settings {
                     draft,
                     &mut self.editor,
                     &mut self.search,
+                    &mut self.focus_search,
                     &self.lookup,
                     &mut self.message,
                 ),
@@ -466,6 +476,7 @@ fn funds_tab(
     draft: &mut Draft,
     editor: &mut Option<FundEditor>,
     search: &mut String,
+    focus_search: &mut bool,
     lookup: &Lookup,
     message: &mut Option<(bool, String)>,
 ) {
@@ -592,6 +603,9 @@ fn funds_tab(
                 .hint_text("e.g. Robur Technology or SE0000538944")
                 .desired_width(320.0),
         );
+        if std::mem::take(focus_search) {
+            field.request_focus();
+        }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (ui.add_enabled(!busy, egui::Button::new("Search")).clicked() || enter) && !search.trim().is_empty() {
             lookup.state.lock().expect("lookup lock").hits.clear();

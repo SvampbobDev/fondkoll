@@ -7,20 +7,24 @@ use fondkoll_engine::SourceHealth;
 use crate::theme::{AMBER, GREEN, MUTED, RED};
 use crate::ui::{ago, truncate};
 
-/// The status bar button: plain while every source answers, amber with a
-/// count when some are failing.
+/// The top bar's mark for the data sources: a green dot while every source
+/// answers, amber when some are failing. Click for the Sources window.
 pub fn button(ui: &mut Ui, sources: &[SourceHealth], open: &mut bool) {
     let failing = sources.iter().filter(|s| !s.is_healthy()).count();
-    let text = if failing == 0 {
-        RichText::new("Sources")
+    let (color, hover) = if failing == 0 {
+        (
+            GREEN,
+            "Data sources: when each last answered and last failed".to_owned(),
+        )
     } else {
-        RichText::new(format!("Sources ({failing} failing)")).color(AMBER)
+        (
+            AMBER,
+            format!("Data sources: when each last answered and last failed ({failing} failing)"),
+        )
     };
-    if ui
-        .button(text)
-        .on_hover_text("When each data source last answered and last failed")
-        .clicked()
-    {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    ui.painter().circle_filled(rect.center(), 5.0, color);
+    if response.on_hover_text(hover).clicked() {
         *open = !*open;
     }
 }

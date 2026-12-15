@@ -64,6 +64,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 history: HistoryView::default(),
                 holdings: HoldingsTable::default(),
                 show_sources: false,
+                show_problems: false,
                 order: kept.order,
                 fit_message: None,
             }))
@@ -131,6 +132,8 @@ struct FondkollApp {
     holdings: HoldingsTable,
     /// The Sources window is open.
     show_sources: bool,
+    /// The Problems window is open.
+    show_problems: bool,
     /// The fund list's order.
     order: ListOrder,
     /// What became of applying a suggested valuation point, per fund.
@@ -152,20 +155,7 @@ impl eframe::App for FondkollApp {
         // Relative times ("updated 30 s ago") stay current without engine events.
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
 
-        egui::Panel::top("status").show(ui, |ui| self.status_bar(ui, &snap));
-        if !snap.status.errors.is_empty() {
-            egui::Panel::bottom("errors").resizable(true).show(ui, |ui| {
-                egui::CollapsingHeader::new(
-                    RichText::new(format!("Problems ({})", snap.status.errors.len())).color(AMBER),
-                )
-                .default_open(false)
-                .show(ui, |ui| {
-                    for e in snap.status.errors.iter().rev() {
-                        ui.label(RichText::new(e).small());
-                    }
-                });
-            });
-        }
+        egui::Panel::top("status").show(ui, |ui| self.top_bar(ui, &snap));
         let listed = fund_list::ordered(&snap.funds, self.order);
         egui::Panel::left("funds")
             .resizable(true)
@@ -186,7 +176,7 @@ impl eframe::App for FondkollApp {
                     ui.add_space(20.0);
                     ui.label("No funds configured.");
                     if ui.button("Add a fund…").clicked() {
-                        self.settings.open(&self.engine);
+                        self.settings.open_add_fund(&self.engine);
                     }
                     return;
                 }
@@ -247,32 +237,30 @@ impl eframe::App for FondkollApp {
         let ctx = ui.ctx().clone();
         self.settings.show(&ctx, &self.engine);
         crate::sources::window(&ctx, &snap.status.sources, &mut self.show_sources);
+        problems_window(&ctx, &snap.status.errors, &mut self.show_problems);
     }
 }
 
 impl FondkollApp {
-    fn status_bar(&mut self, ui: &mut Ui, snap: &Snapshot) {
+    /// Name, when the last update finished, and the buttons; problems and
+    /// data sources as small marks.
+    fn top_bar(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let s = &snap.status;
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.heading("Fondkoll");
-            ui.separator();
-            if let Some(a) = &s.activity {
+            ui.label(crate::theme::semibold(
+                RichText::new("Fondkoll").size(crate::theme::TITLE),
+            ));
+            ui.add_space(8.0);
+            if s.activity.is_some() {
                 ui.spinner();
-                ui.label(a);
-                ui.separator();
             }
-            if let Some(t) = s.last_update {
-                ui.label(format!("Updated {}", ago(t)));
-            }
-            if let Some(t) = s.next_update {
-                ui.label(RichText::new(format!("next {}", local(t, "%H:%M:%S"))).color(MUTED));
-            }
-            ui.separator();
-            if s.open_markets.is_empty() {
-                ui.label(RichText::new("All relevant markets closed").color(MUTED));
-            } else {
-                ui.label(format!("Open: {}", s.open_markets.join(", ")));
-            }
+            let updated = match s.last_update {
+                Some(t) => format!("Updated {}", ago(t)),
+                None => "Not updated yet".to_owned(),
+            };
+            ui.label(RichText::new(updated).color(MUTED))
+                .on_hover_text(updated_hover(s.activity.as_deref(), s.next_update, &s.open_markets));
             crate::update::notice(ui, &self.updater);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -285,11 +273,57 @@ impl FondkollApp {
                 if ui.button("Refresh").on_hover_text("Update now").clicked() {
                     self.engine.refresh();
                 }
-                crate::sources::button(ui, &s.sources, &mut self.show_sources);
+                if ui.button("Add fund").clicked() {
+                    self.settings.open_add_fund(&self.engine);
+                }
                 crate::update::version_label(ui, &self.updater);
+                crate::sources::button(ui, &s.sources, &mut self.show_sources);
+                if !s.errors.is_empty() {
+                    let mark = RichText::new(format!("⚠ {}", s.errors.len())).color(AMBER);
+                    if ui.button(mark).on_hover_text("Problems in the last updates").clicked() {
+                        self.show_problems = !self.show_problems;
+                    }
+                }
             });
         });
+        ui.add_space(4.0);
     }
+}
+
+/// The latest update's problems, newest first.
+fn problems_window(ctx: &egui::Context, errors: &[String], open: &mut bool) {
+    if errors.is_empty() {
+        *open = false;
+        return;
+    }
+    egui::Window::new("Problems")
+        .open(open)
+        .resizable(true)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for e in errors.iter().rev() {
+                    ui.label(RichText::new(e).small());
+                }
+            });
+        });
+}
+
+/// The hover text of "Updated …": what is running, the next update and
+/// the open markets.
+fn updated_hover(activity: Option<&str>, next: Option<DateTime<Utc>>, open: &[String]) -> String {
+    let mut lines = Vec::new();
+    if let Some(a) = activity {
+        lines.push(a.to_owned());
+    }
+    if let Some(t) = next {
+        lines.push(format!("Next update {}", local(t, "%H:%M:%S")));
+    }
+    if open.is_empty() {
+        lines.push("All relevant markets closed".to_owned());
+    } else {
+        lines.push(format!("Open: {}", open.join(", ")));
+    }
+    lines.join("\n")
 }
 
 /// Says that an estimate is the last stored one, not live.
@@ -1005,5 +1039,20 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
         s.to_owned()
     } else {
         s.chars().take(n - 1).chain(std::iter::once('…')).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updated_hover_lists_activity_next_update_and_markets() {
+        let next = Utc.with_ymd_and_hms(2026, 12, 15, 16, 30, 0).unwrap();
+        let text = updated_hover(Some("Fetching prices"), Some(next), &["XSTO".into(), "XNAS".into()]);
+        assert!(text.contains("Fetching prices"));
+        assert!(text.contains(&format!("Next update {}", local(next, "%H:%M:%S"))));
+        assert!(text.contains("Open: XSTO, XNAS"));
+        assert!(updated_hover(None, None, &[]).contains("All relevant markets closed"));
     }
 }
