@@ -433,7 +433,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "calls sec.gov; needs FONDKOLL_SEC_UA"]
     async fn live_sec() {
-        let Ok(ua) = std::env::var("FONDKOLL_SEC_UA") else {
+        // CI passes an empty value when the repository has no such secret.
+        let Some(ua) = std::env::var("FONDKOLL_SEC_UA").ok().filter(|s| !s.trim().is_empty()) else {
             eprintln!("FONDKOLL_SEC_UA not set; skipped");
             return;
         };
