@@ -20,21 +20,33 @@ const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
 
 const CURRENCIES: [&str; 10] = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "CHF", "JPY", "CAD", "AUD"];
 
-/// Holdings and NAV sources, for the help text.
-const HOLDINGS_SOURCES: &[(&str, &str)] = &[
-    ("fi_se", "Swedish funds: Finansinspektionen's quarterly filings"),
-    ("sec_nport", "US funds: SEC N-PORT filings (needs the SEC contact)"),
-    ("ishares", "US iShares ETFs (key: the product page URL)"),
-    ("manual", "your own <ISIN>.toml file in the holdings folder"),
-    ("avanza", "top holdings and country mix from Avanza"),
-    ("proxy", "no holdings: regression of NAV returns on proxies"),
-];
-const NAV_SOURCES: &[(&str, &str)] = &[
-    ("avanza", "funds sold in Sweden"),
-    ("yahoo", "Yahoo Finance; \"yahoo:SYMBOL\" pins a symbol"),
-    ("manual", "your own <ISIN>.csv file in the NAV folder"),
-    ("eodhd", "EODHD (paid; needs the EODHD key)"),
-];
+/// Holdings and official price sources, for the help text.
+const HOLDINGS_SOURCES: &[&str] = &["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"];
+const NAV_SOURCES: &[&str] = &["avanza", "yahoo", "manual", "eodhd"];
+
+/// What a holdings source is, for the help text.
+fn holdings_source_help(id: &str) -> String {
+    match id {
+        "fi_se" => t!("settings-src-fi-se"),
+        "sec_nport" => t!("settings-src-sec-nport"),
+        "ishares" => t!("settings-src-ishares"),
+        "manual" => t!("settings-src-manual-holdings"),
+        "avanza" => t!("settings-src-avanza-holdings"),
+        "proxy" => t!("settings-src-proxy"),
+        _ => String::new(),
+    }
+}
+
+/// What an official price source is, for the help text.
+fn nav_source_help(id: &str) -> String {
+    match id {
+        "avanza" => t!("settings-src-avanza-navs"),
+        "yahoo" => t!("settings-src-yahoo"),
+        "manual" => t!("settings-src-manual-navs"),
+        "eodhd" => t!("settings-src-eodhd"),
+        _ => String::new(),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -45,34 +57,33 @@ enum Tab {
     Keys,
 }
 
-/// The mapping tables in the Mappings tab, in order: config key, title,
-/// what the key is, what the value is, and what the table does.
-const MAPPINGS: [(&str, &str, &str, &str, &str); 3] = [
-    (
-        "country_proxies",
-        "Country proxies",
-        "country code (SE) or default",
-        "symbols, tried in order: ^OMX, EWD",
-        "Move holdings whose market is closed, and the part of a fund that is not priced holding by holding. \
-         A country set here replaces the bundled proxies for it (config/proxies.toml).",
-    ),
-    (
-        "alt_listings",
-        "Alternative listings",
-        "share ISIN",
-        "ADR or other listing, e.g. TM",
-        "Priced while the home market is closed, converted to the share's currency. \
-         Added to the bundled table (config/alt_listings.toml); an ISIN set here replaces its entry.",
-    ),
-    (
-        "ticker_overrides",
-        "Ticker overrides",
-        "ISIN, CUSIP, SEDOL or FIGI",
-        "Yahoo symbol, e.g. 2330.TW",
-        "The symbol to price a holding with when the automatic lookup picks the wrong one, for all funds. \
-         A fund can have its own overrides in the file ([fund.ticker_overrides]).",
-    ),
-];
+/// The mapping tables in the Symbol mappings tab, by config key, in order.
+const MAPPINGS: [&str; 3] = ["country_proxies", "alt_listings", "ticker_overrides"];
+
+/// A mapping table's title, what its key is, what its value is, and what
+/// the table does.
+fn mapping_texts(table: &str) -> [String; 4] {
+    match table {
+        "country_proxies" => [
+            t!("settings-map-proxies"),
+            t!("settings-map-proxies-key"),
+            t!("settings-map-proxies-value"),
+            t!("settings-map-proxies-help"),
+        ],
+        "alt_listings" => [
+            t!("settings-map-alt"),
+            t!("settings-map-alt-key"),
+            t!("settings-map-alt-value"),
+            t!("settings-map-alt-help"),
+        ],
+        _ => [
+            t!("settings-map-tickers"),
+            t!("settings-map-tickers-key"),
+            t!("settings-map-tickers-value"),
+            t!("settings-map-tickers-help"),
+        ],
+    }
+}
 
 /// One row of a mapping table as edited: the value is a comma-separated
 /// list for country proxies.
@@ -128,7 +139,7 @@ impl FundEditor {
         let mut keys = BTreeMap::new();
         for pair in split(&self.source_keys) {
             let Some((k, v)) = pair.split_once('=') else {
-                return Err(format!("source keys: \"{pair}\" should be source=key"));
+                return Err(t!("settings-err-source-key", pair = pair.as_str()));
             };
             keys.insert(k.trim().to_owned(), v.trim().to_owned());
         }
@@ -237,7 +248,7 @@ impl Draft {
                 .base_currency
                 .trim()
                 .parse()
-                .map_err(|e| format!("base currency: {e}"))?;
+                .map_err(|e: fondkoll_core::CoreError| t!("settings-err-base-currency", error = e.to_string()))?;
             doc.set_base_currency(base);
         }
         if self.language != was.language {
@@ -280,8 +291,9 @@ impl Draft {
         if let Some(s) = &store {
             secrets::move_values_to_store(&mut doc, s).map_err(|e| e.to_string())?;
         }
-        for (i, (table, title, ..)) in MAPPINGS.iter().enumerate() {
+        for (i, table) in MAPPINGS.iter().enumerate() {
             let list = *table == "country_proxies";
+            let [title, ..] = mapping_texts(table);
             let now = mapping_entries(&self.mappings[i], list).map_err(|e| format!("{title}: {e}"))?;
             if now != mapping_entries(&was.mappings[i], list).unwrap_or_default() {
                 doc.set_mapping(table, &now);
@@ -392,7 +404,8 @@ impl Settings {
             return;
         }
         let mut open = true;
-        egui::Window::new("Settings")
+        egui::Window::new(t!("settings-title"))
+            .id(egui::Id::unique("settings_window"))
             .open(&mut open)
             .default_size([760.0, 580.0])
             .collapsible(false)
@@ -402,19 +415,19 @@ impl Settings {
 
     fn body(&mut self, ui: &mut Ui, engine: &EngineHandle) {
         if let Some(e) = &self.load_error {
-            ui.label(RichText::new(format!("Cannot edit the config file: {e}")).color(RED));
-            ui.label("Fix the file in an editor, then open Settings again.");
+            ui.label(RichText::new(t!("settings-cannot-edit", error = e.as_str())).color(RED));
+            ui.label(t!("settings-fix-file"));
             return;
         }
         let Some(draft) = self.draft.as_mut() else { return };
         let tab = self.tab.get_or_insert(Tab::Funds);
         ui.horizontal(|ui| {
             for (t, label) in [
-                (Tab::Funds, "Funds"),
-                (Tab::General, "General"),
-                (Tab::Sources, "Sources"),
-                (Tab::Mappings, "Mappings"),
-                (Tab::Keys, "API keys"),
+                (Tab::Funds, t!("settings-tab-funds")),
+                (Tab::General, t!("settings-tab-general")),
+                (Tab::Sources, t!("settings-tab-sources")),
+                (Tab::Mappings, t!("settings-tab-mappings")),
+                (Tab::Keys, t!("settings-tab-keys")),
             ] {
                 ui.selectable_value(tab, t, label);
             }
@@ -445,13 +458,13 @@ impl Settings {
         let (mut save, mut discard) = (false, false);
         ui.horizontal(|ui| {
             save = ui
-                .add_enabled(!editing, egui::Button::new("Save and apply"))
-                .on_disabled_hover_text("Finish or cancel the fund you are editing first")
+                .add_enabled(!editing, egui::Button::new(t!("settings-save")))
+                .on_disabled_hover_text(t!("settings-save-disabled"))
                 .clicked();
-            discard = ui.button("Discard changes").clicked();
+            discard = ui.button(t!("settings-discard")).clicked();
             if ui
-                .button("Show file")
-                .on_hover_text("For settings not in this window: ticker overrides, country proxies, ADR listings")
+                .button(t!("settings-show-file"))
+                .on_hover_text(t!("settings-show-file-hover"))
                 .clicked()
             {
                 reveal(&path);
@@ -462,7 +475,7 @@ impl Settings {
                 Ok(cfg) => {
                     engine.reload(cfg, Some(format!("Config: {}", path.display())));
                     self.reload(path.clone());
-                    self.message = Some((true, format!("Saved to {} and applied.", path.display())));
+                    self.message = Some((true, t!("settings-saved", path = path.display().to_string())));
                 }
                 Err(e) => self.message = Some((false, e)),
             }
@@ -497,7 +510,7 @@ fn funds_tab(
             .iter()
             .any(|(f, _)| f.isin.eq_ignore_ascii_case(&entry.isin))
         {
-            *message = Some((false, format!("{} is already in the list.", entry.name)));
+            *message = Some((false, t!("settings-already-listed", name = entry.name.as_str())));
         } else {
             *editor = Some(FundEditor::new(entry, None, note));
         }
@@ -517,7 +530,7 @@ fn funds_tab(
                         }
                     }
                     *editor = None;
-                    *message = Some((true, "Click Save and apply to use the change.".into()));
+                    *message = Some((true, t!("settings-click-save")));
                 }
                 Err(e) => ed.error = Some(e),
             },
@@ -527,9 +540,9 @@ fn funds_tab(
         return;
     }
 
-    ui.label(RichText::new("Your funds").strong());
+    ui.label(RichText::new(t!("settings-your-funds")).strong());
     if draft.funds.is_empty() {
-        ui.label(RichText::new("No funds yet. Add one below.").color(MUTED));
+        ui.label(RichText::new(t!("settings-no-funds")).color(MUTED));
     }
     let mut edit = None;
     let mut remove = None;
@@ -539,7 +552,13 @@ fn funds_tab(
         .striped(true)
         .spacing([14.0, 4.0])
         .show(ui, |ui| {
-            for h in ["Fund", "ISIN", "NAV", "Valuation point", ""] {
+            for h in [
+                t!("settings-col-fund"),
+                "ISIN".to_owned(),
+                t!("settings-col-currency"),
+                t!("settings-valuation"),
+                String::new(),
+            ] {
                 ui.label(RichText::new(h).small().color(MUTED));
             }
             ui.end_row();
@@ -552,29 +571,29 @@ fn funds_tab(
                     f.nav_currency.clone()
                 });
                 ui.label(if f.valuation_point.is_empty() {
-                    "16:00 Europe/Stockholm (default)"
+                    t!("settings-default-valuation")
                 } else {
-                    &f.valuation_point
+                    f.valuation_point.clone()
                 });
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(i > 0, egui::Button::new("↑").small())
-                        .on_hover_text("Move up")
+                        .on_hover_text(t!("settings-move-up"))
                         .clicked()
                     {
                         swap = Some((i - 1, i));
                     }
                     if ui
                         .add_enabled(i + 1 < count, egui::Button::new("↓").small())
-                        .on_hover_text("Move down")
+                        .on_hover_text(t!("settings-move-down"))
                         .clicked()
                     {
                         swap = Some((i, i + 1));
                     }
-                    if ui.small_button("Edit").clicked() {
+                    if ui.small_button(t!("settings-edit")).clicked() {
                         edit = Some(i);
                     }
-                    if ui.small_button("Remove").clicked() {
+                    if ui.small_button(t!("settings-remove")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -592,12 +611,12 @@ fn funds_tab(
         if let Some(isin) = original {
             draft.removed.push(isin);
         }
-        *message = Some((true, format!("Removed {}. Click Save and apply to confirm.", f.name)));
+        *message = Some((true, t!("settings-removed", name = f.name.as_str())));
     }
 
     ui.add_space(12.0);
-    ui.label(RichText::new("Add a fund").strong());
-    ui.label(RichText::new("Search Avanza by name or ISIN, or enter the details yourself.").color(MUTED));
+    ui.label(RichText::new(t!("settings-add-fund")).strong());
+    ui.label(RichText::new(t!("settings-add-fund-help")).color(MUTED));
     let state = lookup.state.lock().expect("lookup lock");
     let busy = state.busy;
     let hits = state.hits.clone();
@@ -606,18 +625,23 @@ fn funds_tab(
     ui.horizontal(|ui| {
         let field = ui.add(
             egui::TextEdit::singleline(search)
-                .hint_text("e.g. Robur Technology or SE0000538944")
+                .hint_text(t!("settings-search-hint"))
                 .desired_width(320.0),
         );
         if std::mem::take(focus_search) {
             field.request_focus();
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (ui.add_enabled(!busy, egui::Button::new("Search")).clicked() || enter) && !search.trim().is_empty() {
+        if (ui
+            .add_enabled(!busy, egui::Button::new(t!("settings-search")))
+            .clicked()
+            || enter)
+            && !search.trim().is_empty()
+        {
             lookup.state.lock().expect("lookup lock").hits.clear();
             lookup.search(ui.ctx(), search.trim().to_owned());
         }
-        if ui.button("Enter manually").clicked() {
+        if ui.button(t!("settings-enter-manually")).clicked() {
             *editor = Some(FundEditor::new(FundEntry::default(), None, None));
         }
         if busy {
@@ -630,7 +654,7 @@ fn funds_tab(
     for hit in hits {
         if ui
             .add_enabled(!busy, egui::Button::new(&hit.name))
-            .on_hover_text("Fill in the details from Avanza's fund guide")
+            .on_hover_text(t!("settings-pick-hover"))
             .clicked()
         {
             lookup.pick(ui.ctx(), hit);
@@ -640,7 +664,11 @@ fn funds_tab(
 
 /// The fund editor. `Some(true)` when done, `Some(false)` when cancelled.
 fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
-    let title = if ed.index.is_some() { "Edit fund" } else { "New fund" };
+    let title = if ed.index.is_some() {
+        t!("settings-edit-fund")
+    } else {
+        t!("settings-new-fund")
+    };
     ui.label(RichText::new(title).strong());
     egui::Grid::new("fund_editor")
         .num_columns(2)
@@ -649,13 +677,13 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
             ui.label("ISIN");
             ui.add(egui::TextEdit::singleline(&mut ed.entry.isin).desired_width(200.0));
             ui.end_row();
-            ui.label("Name");
+            ui.label(t!("settings-name"));
             ui.add(egui::TextEdit::singleline(&mut ed.entry.name).desired_width(360.0));
             ui.end_row();
-            ui.label("NAV currency");
+            ui.label(t!("settings-fund-currency"));
             currency_combo(ui, "fund_ccy", &mut ed.entry.nav_currency, true);
             ui.end_row();
-            ui.label("Valuation point");
+            ui.label(t!("settings-valuation"));
             ui.vertical(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut ed.entry.valuation_point)
@@ -678,77 +706,69 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
                         }
                     }
                 });
-                ui.label(
-                    RichText::new(
-                        "\"HH:MM Zone\" prices all holdings at that moment; \"close HH:MM Zone\" uses each \
-                         market's last close before that time.",
-                    )
-                    .small()
-                    .color(MUTED),
-                );
+                ui.label(RichText::new(t!("settings-valuation-help")).small().color(MUTED));
             });
             ui.end_row();
-            ui.label("Currency hedged");
-            ui.checkbox(&mut ed.entry.hedged, "the share class hedges currency risk");
+            ui.label(t!("settings-hedged"));
+            ui.checkbox(&mut ed.entry.hedged, t!("settings-hedged-check"));
             ui.end_row();
         });
     if let Some(n) = &ed.note {
         ui.label(RichText::new(n).small().color(MUTED));
     }
-    egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
-        egui::Grid::new("fund_editor_adv")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Calendar");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ed.entry.calendar)
-                        .hint_text("from the time zone, e.g. XSTO")
-                        .desired_width(200.0),
-                );
-                ui.end_row();
-                ui.label("FX fixing");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ed.entry.fx_fixing)
-                        .hint_text("at the valuation point, e.g. 16:00 Europe/London")
-                        .desired_width(260.0),
-                )
-                .on_hover_text(
-                    "When the fund converts foreign holdings to its NAV currency, if it uses a daily FX fixing \
-                     such as the WM/Reuters 16:00 London rate",
-                );
-                ui.end_row();
-                ui.label("Holdings sources");
-                order_field(ui, &mut ed.default_holdings, &mut ed.holdings);
-                ui.end_row();
-                ui.label("NAV sources");
-                order_field(ui, &mut ed.default_nav, &mut ed.nav);
-                ui.end_row();
-                ui.label("Proxies");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ed.proxies)
-                        .hint_text("default ACWI, e.g. QQQ")
-                        .desired_width(260.0),
-                );
-                ui.end_row();
-                ui.label("Source keys");
-                ui.add(
-                    egui::TextEdit::singleline(&mut ed.source_keys)
-                        .hint_text("e.g. ishares=https://…, avanza=363")
-                        .desired_width(360.0),
-                );
-                ui.end_row();
-            });
-    });
+    egui::CollapsingHeader::new(t!("settings-advanced"))
+        .id_salt("fund_editor_advanced")
+        .show(ui, |ui| {
+            egui::Grid::new("fund_editor_adv")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(t!("settings-calendar"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.entry.calendar)
+                            .hint_text(t!("settings-calendar-hint"))
+                            .desired_width(200.0),
+                    );
+                    ui.end_row();
+                    ui.label(t!("settings-fx-fixing"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.entry.fx_fixing)
+                            .hint_text(t!("settings-fx-fixing-hint"))
+                            .desired_width(260.0),
+                    )
+                    .on_hover_text(t!("settings-fx-fixing-hover"));
+                    ui.end_row();
+                    ui.label(t!("settings-holdings-sources"));
+                    order_field(ui, &mut ed.default_holdings, &mut ed.holdings);
+                    ui.end_row();
+                    ui.label(t!("settings-nav-sources"));
+                    order_field(ui, &mut ed.default_nav, &mut ed.nav);
+                    ui.end_row();
+                    ui.label(t!("settings-proxies"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.proxies)
+                            .hint_text(t!("settings-proxies-hint"))
+                            .desired_width(260.0),
+                    );
+                    ui.end_row();
+                    ui.label(t!("settings-source-keys"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.source_keys)
+                            .hint_text(t!("settings-source-keys-hint"))
+                            .desired_width(360.0),
+                    );
+                    ui.end_row();
+                });
+        });
     if let Some(e) = &ed.error {
         ui.label(RichText::new(e).color(RED));
     }
     let mut out = None;
     ui.horizontal(|ui| {
-        if ui.button("Done").clicked() {
+        if ui.button(t!("settings-done")).clicked() {
             out = Some(true);
         }
-        if ui.button("Cancel").clicked() {
+        if ui.button(t!("settings-cancel")).clicked() {
             out = Some(false);
         }
     });
@@ -757,11 +777,11 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
 
 fn order_field(ui: &mut Ui, use_default: &mut bool, text: &mut String) {
     ui.horizontal(|ui| {
-        ui.checkbox(use_default, "default");
+        ui.checkbox(use_default, t!("settings-default"));
         ui.add_enabled(
             !*use_default,
             egui::TextEdit::singleline(text)
-                .hint_text("comma-separated, in order")
+                .hint_text(t!("settings-order-hint"))
                 .desired_width(280.0),
         );
     });
@@ -769,14 +789,13 @@ fn order_field(ui: &mut Ui, use_default: &mut bool, text: &mut String) {
 
 fn currency_combo(ui: &mut Ui, id: &str, value: &mut String, allow_default: bool) {
     let shown = if value.is_empty() {
-        "base currency"
+        t!("settings-your-currency")
     } else {
-        value.as_str()
-    }
-    .to_owned();
+        value.clone()
+    };
     egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
         if allow_default {
-            ui.selectable_value(value, String::new(), "base currency");
+            ui.selectable_value(value, String::new(), t!("settings-your-currency"));
         }
         for c in CURRENCIES {
             ui.selectable_value(value, c.to_owned(), c);
@@ -784,7 +803,7 @@ fn currency_combo(ui: &mut Ui, id: &str, value: &mut String, allow_default: bool
     });
 }
 
-/// A language as it names itself.
+/// A language as it names itself, in every language.
 fn language_name(l: Language) -> &'static str {
     LANGUAGES.iter().find(|(x, _)| *x == l).map_or("English", |(_, n)| n)
 }
@@ -795,7 +814,7 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
         .num_columns(2)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
-            ui.label("Language");
+            ui.label(t!("settings-language"));
             egui::ComboBox::from_id_salt("language")
                 .selected_text(language_name(d.language))
                 .show_ui(ui, |ui| {
@@ -804,37 +823,37 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
                     }
                 });
             ui.end_row();
-            ui.label("Show results in");
+            ui.label(t!("settings-show-results-in"));
             currency_combo(ui, "base_ccy", &mut d.base_currency, false);
             ui.end_row();
-            ui.label("Update every");
+            ui.label(t!("settings-update-every"));
             ui.add(
                 egui::DragValue::new(&mut d.refresh_seconds)
                     .range(10..=3600)
                     .suffix(" s"),
             )
-            .on_hover_text("While a market the funds invest in is open");
+            .on_hover_text(t!("settings-update-every-hover"));
             ui.end_row();
-            ui.label("Benchmarks");
+            ui.label(t!("settings-benchmarks"));
             ui.add(
                 egui::TextEdit::singleline(&mut d.benchmarks)
                     .hint_text("^OMX, ^GSPC")
                     .desired_width(420.0),
             )
-            .on_hover_text("Yahoo symbols to compare funds with in the History tab, besides each fund's proxies");
+            .on_hover_text(t!("settings-benchmarks-hover"));
             ui.end_row();
             for (label, value, default, hint) in [
                 (
-                    "Alert when an estimate moves",
+                    t!("settings-alert-move"),
                     &mut d.alert_move,
                     2.0,
-                    "A desktop notification once per fund and day when the estimate moves at least this much",
+                    t!("settings-alert-move-hover"),
                 ),
                 (
-                    "Alert when a NAV differs",
+                    t!("settings-alert-nav"),
                     &mut d.alert_nav,
                     1.0,
-                    "A desktop notification when a published NAV differs at least this much from the final estimate",
+                    t!("settings-alert-nav-hover"),
                 ),
             ] {
                 ui.label(label);
@@ -846,19 +865,23 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
                     if let Some(v) = value {
                         ui.add(egui::DragValue::new(v).range(0.1..=20.0).speed(0.05).suffix(" %"));
                     } else {
-                        ui.label(RichText::new("off").color(MUTED));
+                        ui.label(RichText::new(t!("settings-off")).color(MUTED));
                     }
                 });
                 ui.end_row();
             }
             for (label, value, hint) in [
-                ("Data folder", &mut d.data_dir, default_data.clone()),
+                (t!("settings-data-folder"), &mut d.data_dir, default_data.clone()),
                 (
-                    "Holdings files",
+                    t!("settings-holdings-files"),
                     &mut d.holdings_dir,
                     format!("{default_data}/holdings"),
                 ),
-                ("NAV files", &mut d.navs_dir, format!("{default_data}/navs")),
+                (
+                    t!("settings-nav-files"),
+                    &mut d.navs_dir,
+                    format!("{default_data}/navs"),
+                ),
             ] {
                 ui.label(label);
                 ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(420.0));
@@ -866,31 +889,27 @@ fn general_tab(ui: &mut Ui, d: &mut Draft) {
             }
         });
     ui.add_space(6.0);
-    ui.label(
-        RichText::new(
-            "Empty folders use the defaults shown. The data folder holds the database; changing it starts \
-             from an empty history.",
-        )
-        .small()
-        .color(MUTED),
-    );
+    ui.label(RichText::new(t!("settings-folders-help")).small().color(MUTED));
 }
 
 fn sources_tab(ui: &mut Ui, d: &mut Draft) {
-    ui.label(RichText::new("Default order of sources").strong());
-    ui.label(
-        RichText::new("Tried in order until one has the fund. A fund can set its own order under Advanced.")
-            .color(MUTED),
-    );
+    ui.label(RichText::new(t!("settings-source-order")).strong());
+    ui.label(RichText::new(t!("settings-source-order-help")).color(MUTED));
     ui.add_space(6.0);
-    for (title, text, help) in [
-        ("Holdings", &mut d.holdings_order, HOLDINGS_SOURCES),
-        ("NAV", &mut d.nav_order, NAV_SOURCES),
+    for (holdings, title, text) in [
+        (true, t!("settings-sources-holdings"), &mut d.holdings_order),
+        (false, t!("settings-sources-navs"), &mut d.nav_order),
     ] {
         ui.label(title);
         ui.add(egui::TextEdit::singleline(text).desired_width(520.0));
-        for (id, what) in help {
-            ui.label(RichText::new(format!("{id}: {what}")).small().color(MUTED));
+        let ids = if holdings { HOLDINGS_SOURCES } else { NAV_SOURCES };
+        for id in ids {
+            let help = if holdings {
+                holdings_source_help(id)
+            } else {
+                nav_source_help(id)
+            };
+            ui.label(RichText::new(format!("{id}: {help}")).small().color(MUTED));
         }
         ui.add_space(8.0);
     }
@@ -898,27 +917,18 @@ fn sources_tab(ui: &mut Ui, d: &mut Draft) {
 
 fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
     let note = if secrets::store_for(Some(d.doc.path())).is_some() {
-        "All optional. An environment variable wins over a value saved here. Saved values are kept in \
-         Windows Credential Manager, not in the config file."
+        t!("settings-keys-note-store")
     } else {
-        "All optional. An environment variable wins over a value saved here. This config file is not the \
-         one in %APPDATA%\\fondkoll, so saved values are written into it."
+        t!("settings-keys-note-file")
     };
     ui.label(RichText::new(note).color(MUTED));
-    ui.checkbox(show, "Show values");
+    ui.checkbox(show, t!("settings-show-values"));
     ui.add_space(6.0);
     for (key, c) in &mut d.credentials {
         let (title, what) = match key {
-            CredentialKey::OpenFigi => (
-                "OpenFIGI API key",
-                "Higher rate limits when looking up holdings' symbols.",
-            ),
-            CredentialKey::SecUserAgent => (
-                "SEC contact",
-                "Your name and email, e.g. \"Jane Doe jane@example.com\". The SEC asks programs to identify \
-                 themselves; only needed for the sec_nport holdings source.",
-            ),
-            CredentialKey::Eodhd => ("EODHD API key", "Paid NAV source (eodhd)."),
+            CredentialKey::OpenFigi => (t!("settings-key-openfigi"), t!("settings-key-openfigi-help")),
+            CredentialKey::SecUserAgent => (t!("settings-key-sec"), t!("settings-key-sec-help")),
+            CredentialKey::Eodhd => (t!("settings-key-eodhd"), t!("settings-key-eodhd-help")),
         };
         ui.label(RichText::new(title).strong());
         ui.label(RichText::new(what).small().color(MUTED));
@@ -931,14 +941,14 @@ fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
-                ui.label("Value");
+                ui.label(t!("settings-value"));
                 ui.add(
                     egui::TextEdit::singleline(&mut c.value)
                         .password(!*show)
                         .desired_width(360.0),
                 );
                 ui.end_row();
-                ui.label("Environment variable");
+                ui.label(t!("settings-env-var"));
                 ui.add(
                     egui::TextEdit::singleline(&mut c.env)
                         .hint_text(key.default_env())
@@ -948,11 +958,11 @@ fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
             });
         let from_env = std::env::var(&env_name).is_ok_and(|v| !v.trim().is_empty());
         let status = if from_env {
-            format!("In use: from the environment variable {env_name}.")
+            t!("settings-in-use-env", name = env_name.as_str())
         } else if !c.value.trim().is_empty() {
-            "In use: the value above.".to_owned()
+            t!("settings-in-use-value")
         } else {
-            "Not set.".to_owned()
+            t!("settings-not-set")
         };
         ui.label(RichText::new(status).small().color(MUTED));
         ui.add_space(10.0);
@@ -980,9 +990,10 @@ fn reveal(path: &std::path::Path) {
 }
 
 fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
-    for (i, (_, title, key_hint, value_hint, help)) in MAPPINGS.iter().enumerate() {
-        ui.label(RichText::new(*title).strong());
-        ui.label(RichText::new(*help).small().color(MUTED));
+    for (i, table) in MAPPINGS.iter().enumerate() {
+        let [title, key_hint, value_hint, help] = mapping_texts(table);
+        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(help).small().color(MUTED));
         ui.add_space(4.0);
         let rows = &mut d.mappings[i];
         let mut remove = None;
@@ -992,15 +1003,15 @@ fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut row.key)
-                        .hint_text(*key_hint)
+                        .hint_text(key_hint.as_str())
                         .desired_width(190.0),
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut row.value)
-                        .hint_text(*value_hint)
+                        .hint_text(value_hint.as_str())
                         .desired_width(260.0),
                 );
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(t!("settings-remove")).clicked() {
                     remove = Some(r);
                 }
             });
@@ -1008,18 +1019,12 @@ fn mappings_tab(ui: &mut Ui, d: &mut Draft) {
         if let Some(r) = remove {
             rows.remove(r);
         }
-        if ui.button("Add").clicked() {
+        if ui.button(t!("settings-add")).clicked() {
             rows.push(Mapping::default());
         }
         ui.add_space(12.0);
     }
-    ui.label(
-        RichText::new(
-            "Saving restarts the updates with the new tables; overrides take precedence over stored lookups.",
-        )
-        .small()
-        .color(MUTED),
-    );
+    ui.label(RichText::new(t!("settings-mappings-note")).small().color(MUTED));
 }
 
 fn rows(map: &std::collections::BTreeMap<String, fondkoll_core::Symbol>) -> Vec<Mapping> {
@@ -1041,9 +1046,9 @@ fn mapping_entries(rows: &[Mapping], list: bool) -> Result<Vec<(String, Vec<Stri
         let symbols = split(&row.value);
         match (key.is_empty(), symbols.is_empty()) {
             (true, true) => continue,
-            (true, false) => return Err(format!("{} has no key", row.value.trim())),
-            (false, true) => return Err(format!("{key} has no symbol")),
-            (false, false) if !list && symbols.len() > 1 => return Err(format!("{key} can have only one symbol")),
+            (true, false) => return Err(t!("settings-err-no-key", value = row.value.trim())),
+            (false, true) => return Err(t!("settings-err-no-symbol", key = key)),
+            (false, false) if !list && symbols.len() > 1 => return Err(t!("settings-err-one-symbol", key = key)),
             (false, false) => {}
         }
         let key = if key.eq_ignore_ascii_case("default") {
@@ -1052,7 +1057,7 @@ fn mapping_entries(rows: &[Mapping], list: bool) -> Result<Vec<(String, Vec<Stri
             key.to_uppercase()
         };
         if out.iter().any(|(k, _)| *k == key) {
-            return Err(format!("{key} is listed twice"));
+            return Err(t!("settings-err-twice", key = key.as_str()));
         }
         out.push((key, symbols));
     }

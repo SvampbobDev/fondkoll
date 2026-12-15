@@ -32,9 +32,9 @@ impl Lookup {
             let hits = avanza.search_funds(&query).await;
             let mut s = state.lock().expect("lookup lock");
             match hits {
-                Ok(h) if h.is_empty() => s.error = Some(format!("No funds on Avanza match \"{query}\".")),
+                Ok(h) if h.is_empty() => s.error = Some(t!("lookup-no-match", query = query.as_str())),
                 Ok(h) => s.hits = h,
-                Err(e) => s.error = Some(format!("Search failed: {e}")),
+                Err(e) => s.error = Some(t!("lookup-search-failed", error = e.to_string())),
             }
         });
     }
@@ -49,8 +49,8 @@ impl Lookup {
                     s.picked = Some(entry);
                     s.note = Some(note);
                 }
-                Ok(_) => s.error = Some(format!("Avanza gives no ISIN for {}.", hit.name)),
-                Err(e) => s.error = Some(format!("Could not read the fund guide: {e}")),
+                Ok(_) => s.error = Some(t!("lookup-no-isin", name = hit.name.as_str())),
+                Err(e) => s.error = Some(t!("lookup-guide-failed", error = e.to_string())),
             }
         });
     }
@@ -111,10 +111,7 @@ fn suggest(g: &FundGuide, fallback_name: &str) -> (FundEntry, String) {
 pub fn valuation_point(isin: &str, countries: &[(CountryCode, f64)]) -> (String, String) {
     let domicile = isin.get(..2).unwrap_or("");
     if domicile == "US" {
-        return (
-            "16:00 America/New_York".into(),
-            "US funds are valued at the New York close.".into(),
-        );
+        return ("16:00 America/New_York".into(), t!("lookup-us-fund"));
     }
     let tz = match domicile {
         "FI" => "Europe/Helsinki",
@@ -136,19 +133,16 @@ pub fn valuation_point(isin: &str, countries: &[(CountryCode, f64)]) -> (String,
     if americas >= 0.4 {
         (
             format!("close 23:00 {tz}"),
-            format!(
-                "{:.0}% in the Americas: suggested pricing at each market's close (after the US close). \
-                 If the proxy model shows an R² near 0 after adding, try \"16:00 {tz}\".",
-                americas * 100.0
+            t!(
+                "lookup-americas",
+                share = crate::locale::share(americas, 0),
+                other = format!("16:00 {tz}")
             ),
         )
     } else {
         (
             format!("16:00 {tz}"),
-            format!(
-                "Mostly outside the Americas: suggested a 16:00 snapshot. If the proxy model shows an R² \
-                 near 0 after adding, try \"close 23:00 {tz}\"."
-            ),
+            t!("lookup-not-americas", other = format!("close 23:00 {tz}")),
         )
     }
 }
