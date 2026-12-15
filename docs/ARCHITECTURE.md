@@ -62,6 +62,11 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   `HKCU\…\Uninstall\SvampbobDev.Fondkoll_is1` (the `AppId` must never change). The in-app updater replaces
   `fondkoll.exe` in place, so `app/src/install.rs` sets that entry's `DisplayVersion` at start when the running
   program is the installed copy. Uninstalling keeps the config and data.
+* Icon: drawn in `assets/icon/` (`fondkoll.svg`; `fondkoll-small.svg` is the cut for 16–32 px with a thicker ring;
+  `fondkoll-mono.svg` is one colour). `fondkoll.ico` packs PNG renders of both at 16–256 px; `app/build.rs` embeds
+  it in the exe with `winresource` (shortcuts, Explorer, Installed apps), `ui::run` sets `fondkoll-256.png` as the
+  window icon, and the installer uses it as `SetupIconFile`. The website has copies as `site/icon.svg` and
+  `site/favicon.ico`. After changing the SVGs, render them again and rebuild the `.ico` and the PNG.
 * Checks: `.github/workflows/ci.yml` runs fmt, clippy and the tests on every push to `master` and every pull request
   (website and Markdown-only changes skipped). `.github/workflows/live.yml` runs the `#[ignore]`d live source tests
   every Monday, one at a time, and can be run by hand; the SEC test needs a `FONDKOLL_SEC_UA` repository secret and

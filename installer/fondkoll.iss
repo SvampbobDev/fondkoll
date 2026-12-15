@@ -34,6 +34,7 @@ UninstallDisplayIcon={app}\fondkoll.exe
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+SetupIconFile=..\assets\icon\fondkoll.ico
 ; Close a running Fondkoll before replacing it; the last page offers to start it again.
 CloseApplications=yes
 RestartApplications=no

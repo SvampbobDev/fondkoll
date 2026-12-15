@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Fondkoll</title>
+  <!-- One colour, no tile: for print, embossing and places that set their own colour. -->
+  <path fill="#15212e" fill-rule="evenodd" d="M128 24a104 104 0 1 0 0.001 0zM128 54a74 74 0 1 1 -0.001 0z"/>
+  <circle cx="146" cy="110" r="38" fill="#15212e"/>
+</svg>

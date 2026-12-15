@@ -37,11 +37,17 @@ fn fonts() -> egui::FontDefinitions {
 }
 
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Fondkoll")
+        .with_inner_size([1200.0, 820.0])
+        .with_min_inner_size([760.0, 480.0]);
+    // The window's own icon (title bar, taskbar); the .exe's comes from build.rs.
+    match eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/fondkoll-256.png")) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
+        Err(e) => tracing::warn!("window icon: {e}"),
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Fondkoll")
-            .with_inner_size([1200.0, 820.0])
-            .with_min_inner_size([760.0, 480.0]),
+        viewport,
         persistence_path: Some(cfg.data_dir().join(WINDOW_STATE_FILE)),
         ..Default::default()
     };

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Fondkoll</title>
+  <!-- A ring with an off-centre dot: an eye keeping watch, and the gap between estimate and NAV. -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#15212e"/>
+  <path fill="#eef2f5" fill-rule="evenodd" d="M128 46a82 82 0 1 0 0.001 0zM128 70a58 58 0 1 1 -0.001 0z"/>
+  <circle cx="141" cy="115" r="29" fill="#50c878"/>
+</svg>

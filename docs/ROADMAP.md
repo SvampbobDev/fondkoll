@@ -9,9 +9,6 @@ its own.
 * **Website download → installer — S.** Once a release with the installer is out, point the website's download
   buttons (`site/index.html`) at `fondkoll-setup-windows-x86_64.exe` instead of the plain program, and say on the
   page that it installs without admin rights.
-* **An app icon — S.** The program, its Start menu shortcut and the installer use Windows' default icons. Draw one,
-  embed it in the exe (a `build.rs` with a resource compiler, e.g. `winresource`), set it as the window icon
-  (`ViewportBuilder::with_icon`) and as the installer's `SetupIconFile`.
 * **Code signing — decide.** Windows SmartScreen warns about an unsigned program from an unknown publisher until it
   has a download reputation. A code-signing certificate (or Azure Trusted Signing) removes that but costs money
   each year; the release workflow would sign the exe and the installer.
@@ -59,6 +56,8 @@ These items are only worth building if a measurement shows they help.
 
 ## Done
 
+* App icon: a ring with an off-centre green dot (`assets/icon/`), in the program, its window, the installer
+  and the website.
 * Windows installer: `installer/fondkoll.iss` (Inno Setup), per user without admin rights, Start menu shortcut and
   Installed apps entry, built by the release workflow; the installed copy keeps its listed version current after
   in-app updates.

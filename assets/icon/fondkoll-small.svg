@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Fondkoll</title>
+  <!-- The 16–32 px cut: full-bleed tile, thicker ring, wider gaps. -->
+  <rect width="256" height="256" rx="48" fill="#15212e"/>
+  <path fill="#eef2f5" fill-rule="evenodd" d="M128 28a100 100 0 1 0 0.001 0zM128 62a66 66 0 1 1 -0.001 0z"/>
+  <circle cx="138" cy="118" r="30" fill="#50c878"/>
+</svg>
