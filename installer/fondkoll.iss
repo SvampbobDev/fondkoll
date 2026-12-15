@@ -34,9 +34,9 @@ UninstallDisplayIcon={app}\fondkoll.exe
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
-; Close a running Fondkoll before replacing it, and start it again afterwards.
+; Close a running Fondkoll before replacing it; the last page offers to start it again.
 CloseApplications=yes
-RestartApplications=yes
+RestartApplications=no
 OutputBaseFilename=fondkoll-setup-windows-x86_64
 Compression=lzma2
 SolidCompression=yes

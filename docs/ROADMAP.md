@@ -4,28 +4,17 @@ Planned work in the order it should be done, most valuable for its effort first.
 goes (see [ARCHITECTURE.md](ARCHITECTURE.md)). Effort: **S** about a session, **M** a few sessions, **L** a stage of
 its own.
 
-## 1. Next: an installable app
+## 1. Next: finish the installable app
 
-The installer and the config's location depend on each other, so they are one piece of work.
-
-* **Windows installer — M.** Today Fondkoll is a single `.exe` downloaded from Releases and started from wherever
-  it was saved. Ship an installer instead: a per-user install (no admin rights) under
-  `%LOCALAPPDATA%\Programs\Fondkoll`, a Start menu shortcut, and an entry in *Installed apps* to uninstall it.
-  `release.yml` builds it and attaches it next to the `.exe`, and the website's download button points to it.
-  Watch for:
-  * The in-app updater (`data/src/update.rs`) must keep working for installed copies, and also update the version
-    *Installed apps* shows, or it goes stale after the first in-app update.
-  * Code signing would remove the SmartScreen warning, but costs money; decide separately.
-* **Config storage — S.** TOML stays: it is readable, Settings edits it without losing comments (`ConfigDocument`),
-  and its funds and sources are easy to back up or copy. Three changes:
-  * API keys entered in Settings are written into the file as plain `value`s. Keep them in Windows Credential
-    Manager instead (the `keyring` crate), with the env variable still first.
-  * The file is looked for in four places (`--config`, `FONDKOLL_CONFIG`, the current folder, `%APPDATA%\fondkoll`),
-    which makes it easy to edit the wrong one. Keep `--config` and the env variable for development and otherwise
-    use `%APPDATA%\fondkoll` only. A `fondkoll.toml` found next to the program is moved there once, not ignored.
-  * A `version` key, so a later renamed or reshaped setting can be migrated when the file is read.
-
-  `data/src/config.rs`, `data/src/config_doc.rs`, `config/fondkoll.example.toml`.
+* **Website download → installer — S.** Once a release with the installer is out, point the website's download
+  buttons (`site/index.html`) at `fondkoll-setup-windows-x86_64.exe` instead of the plain program, and say on the
+  page that it installs without admin rights.
+* **An app icon — S.** The program, its Start menu shortcut and the installer use Windows' default icons. Draw one,
+  embed it in the exe (a `build.rs` with a resource compiler, e.g. `winresource`), set it as the window icon
+  (`ViewportBuilder::with_icon`) and as the installer's `SetupIconFile`.
+* **Code signing — decide.** Windows SmartScreen warns about an unsigned program from an unknown publisher until it
+  has a download reputation. A code-signing certificate (or Azure Trusted Signing) removes that but costs money
+  each year; the release workflow would sign the exe and the installer.
 
 ## 2. Then: features
 
@@ -70,6 +59,11 @@ These items are only worth building if a measurement shows they help.
 
 ## Done
 
+* Windows installer: `installer/fondkoll.iss` (Inno Setup), per user without admin rights, Start menu shortcut and
+  Installed apps entry, built by the release workflow; the installed copy keeps its listed version current after
+  in-app updates.
+* Config storage: one place (`%APPDATA%\fondkoll`, an old file next to the program moved there once), API keys in
+  Windows Credential Manager instead of plain text, and a `version` key for later migrations.
 * Stored data at once: before the first network call the window shows each fund's last stored estimate (marked as
   such), last NAV, accuracy history and tested valuation points, within a few seconds instead of about 34.
 * A log file: the window app also logs to `<data_dir>/logs`, one file a day, a week kept; Sources → Open log folder.

@@ -14,6 +14,21 @@ When the real NAV is published, it compares the two and uses the difference to c
 All returns in the app are measured **since the fund's previous valuation point**, not since yesterday's market
 close. Green numbers are up, red are down.
 
+## Installing
+
+Run `fondkoll-setup-windows-x86_64.exe` from the [latest release](https://github.com/SvampbobDev/fondkoll/releases/latest).
+It installs Fondkoll for your user only, without asking for administrator rights, adds it to the Start menu and to
+*Installed apps*, where you can uninstall it. Uninstalling keeps your settings and history; delete
+`%APPDATA%\fondkoll` (settings) and `%LOCALAPPDATA%\fondkoll` (history and logs) to remove them too. The program also
+comes on its own, `fondkoll-windows-x86_64.exe`, to run from any folder without installing.
+
+Either way, the app updates itself: when a new version is out, the status bar offers it. Windows may warn that the
+program is from an unknown publisher, since it is not code-signed: choose *More info → Run anyway*.
+
+Settings are kept in `%APPDATA%\fondkoll\fondkoll.toml`. If you used an older version with a `fondkoll.toml` next to
+the program, it is moved there the first time the new version starts, and the old file is renamed
+`fondkoll.toml.moved`.
+
 ## Status bar (top)
 
 | Item | Meaning |
@@ -350,7 +365,9 @@ Corrections for when the automatic lookups are not good enough. Each row is a ke
 
 ### API keys
 
-All optional. If an environment variable is set, it is used instead of a value saved here.
+All optional. If an environment variable is set, it is used instead of a value saved here. Saved values are kept in
+Windows Credential Manager (under *fondkoll*), not in the config file; a key written into the file by hand is moved
+there the next time the app starts. Only a config file opened with `--config` keeps its keys in the file.
 
 - **OpenFIGI API key**: faster symbol lookups for funds with many holdings.
 - **SEC contact**: your name and email. The SEC requires programs to identify themselves; only needed for the

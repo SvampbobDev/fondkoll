@@ -25,8 +25,10 @@ estimated from a regression on index ETFs.
 
 ## Getting started
 
-1. Download `fondkoll-windows-x86_64.exe` from the [latest release](https://github.com/SvampbobDev/fondkoll/releases/latest)
-   and run it.
+1. Download the installer, `fondkoll-setup-windows-x86_64.exe`, from the
+   [latest release](https://github.com/SvampbobDev/fondkoll/releases/latest) and run it. It installs for your user
+   only, without administrator rights. Or download `fondkoll-windows-x86_64.exe`, the program on its own, and run it
+   from any folder.
 2. Open **Settings → Funds → Add a fund**, search for a fund and save. The settings are stored in
    `%APPDATA%\fondkoll\fondkoll.toml`.
 
@@ -37,7 +39,8 @@ every setting. Its place is `%APPDATA%\fondkoll\fondkoll.toml`; `--config <path>
 environment variable use another file, e.g. for development. Older versions also read a `fondkoll.toml` next to the
 program; one found there is moved to `%APPDATA%\fondkoll` once, and the old file renamed to `fondkoll.toml.moved`.
 
-API keys are optional and are read from environment variables or the config file. SEC filings need a User-Agent with
+API keys are optional and are read from environment variables, or saved from Settings into Windows Credential
+Manager (not the config file). SEC filings need a User-Agent with
 your contact details, as SEC requires; set it in Settings or with `FONDKOLL_SEC_UA`.
 
 ## Building from source

@@ -54,8 +54,14 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   Restart starts the program again from the path captured at start, with the same arguments, and closes this one.
 * Publishing: create and publish a release on GitHub with a new tag `vX.Y.Z`. `.github/workflows/release.yml`
   (on `windows-latest`) then sets the workspace version from the tag, runs fmt/clippy/tests, builds, and attaches
-  the exe and its `.sha256`. Until the exe is attached the app ignores the release; it always ignores
-  pre-releases. `version` in `Cargo.toml` is only what local builds report.
+  the exe and its `.sha256`, then the installer `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. Until the exe
+  is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is only what
+  local builds report.
+* Installer: `installer/fondkoll.iss` (Inno Setup 6; the workflow installs it with Chocolatey if the runner lacks
+  it). Per-user install in `%LOCALAPPDATA%\Programs\Fondkoll`, Start menu shortcut, uninstall entry
+  `HKCU\…\Uninstall\SvampbobDev.Fondkoll_is1` (the `AppId` must never change). The in-app updater replaces
+  `fondkoll.exe` in place, so `app/src/install.rs` sets that entry's `DisplayVersion` at start when the running
+  program is the installed copy. Uninstalling keeps the config and data.
 * Checks: `.github/workflows/ci.yml` runs fmt, clippy and the tests on every push to `master` and every pull request
   (website and Markdown-only changes skipped). `.github/workflows/live.yml` runs the `#[ignore]`d live source tests
   every Monday, one at a time, and can be run by hand; the SEC test needs a `FONDKOLL_SEC_UA` repository secret and
@@ -150,7 +156,12 @@ number of migrations applied. Add the column to the matching struct (`IntradayPo
 * Bundled defaults compiled in with `include_str!`: `config/proxies.toml`, `config/alt_listings.toml`,
   `config/markets.toml`; users extend them from `fondkoll.toml` or a `markets.toml` next to it.
 * `data/src/config_doc.rs`: `ConfigDocument` edits the file with `toml_edit` (keeps comments), validates by parsing
-  the result as a `Config`, writes atomically. Used by the settings window.
+  the result as a `Config`, writes atomically, and adds `version = CONFIG_VERSION` (a file from a newer version is
+  refused; migrate older ones in `Config::load` when the format changes). Used by the settings window.
+* `data/src/secrets.rs`: API keys for the config in its normal place live in Windows Credential Manager
+  (`keyring`, service `fondkoll`); `Config::credentials` resolves environment → file `value` → store, and
+  `move_values_to_store` moves file values there at start (`app/src/main.rs`) and on every Settings save. A config
+  used with `--config`/`FONDKOLL_CONFIG` keeps its keys in the file, so tests never touch the shared store.
 * `benchmarks`: Yahoo symbols offered in the History tab (Settings → General).
 * `[alerts]`: `estimate_move` and `nav_difference` thresholds in percent; unset is off (Settings → General).
 * `[update]`: `check` (default on) and `repo` (`DEFAULT_UPDATE_REPO`). Read once at start, not on reload.
