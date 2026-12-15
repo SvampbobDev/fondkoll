@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText, Ui};
 use egui_plot::{
     Bar, BarChart, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points, uniform_grid_spacer,
@@ -16,6 +16,7 @@ use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapsh
 use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
+use crate::locale::{self, ago, local, pct};
 use crate::settings::Settings;
 
 use crate::theme::{AMBER, GREEN, MUTED, RED};
@@ -24,6 +25,7 @@ use crate::theme::{AMBER, GREEN, MUTED, RED};
 const WINDOW_STATE_FILE: &str = "window.ron";
 
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
+    crate::i18n::set_language(cfg.language);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Fondkoll")
         .with_inner_size([1200.0, 820.0])
@@ -151,6 +153,8 @@ impl eframe::App for FondkollApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // Settings can change the language; Save and apply switches it here.
+        crate::i18n::set_language(self.engine.config().language);
         let snap = self.engine.snapshot();
         // Relative times ("updated 30 s ago") stay current without engine events.
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
@@ -836,13 +840,13 @@ fn chart(ui: &mut Ui, f: &FundView) {
         .allow_zoom(false)
         .allow_drag(false)
         .include_y(0.0)
-        .x_axis_formatter(|mark, _| local_ts(mark.value, "%a %H:%M"))
+        .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
         .y_axis_formatter(|mark, _| format!("{:+.2}%", mark.value))
         .label_formatter(|pos| {
             let p = match pos {
                 HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
             };
-            Some(format!("{}\n{:+.2}%", local_ts(p.x, "%a %H:%M"), p.y))
+            Some(format!("{}\n{:+.2}%", locale::day_time_ts(p.x), p.y))
         });
     if let Some(r) = f.reference {
         plot = plot.include_x(r.timestamp() as f64);
@@ -1006,10 +1010,6 @@ pub(crate) fn status_text(s: SignalStatus) -> RichText {
     RichText::new(s.label()).small().color(color)
 }
 
-pub(crate) fn pct(x: f64, digits: usize) -> String {
-    format!("{:+.*}%", digits, x * 100.0)
-}
-
 pub(crate) fn signed(x: f64, digits: usize) -> RichText {
     let color = if x > 0.0 {
         GREEN
@@ -1019,27 +1019,6 @@ pub(crate) fn signed(x: f64, digits: usize) -> RichText {
         MUTED
     };
     RichText::new(pct(x, digits)).color(color)
-}
-
-pub(crate) fn local(t: DateTime<Utc>, fmt: &str) -> String {
-    t.with_timezone(&Local).format(fmt).to_string()
-}
-
-pub(crate) fn local_ts(secs: f64, fmt: &str) -> String {
-    Local
-        .timestamp_opt(secs as i64, 0)
-        .single()
-        .map(|t| t.format(fmt).to_string())
-        .unwrap_or_default()
-}
-
-pub(crate) fn ago(t: DateTime<Utc>) -> String {
-    let s = (Utc::now() - t).num_seconds().max(0);
-    match s {
-        0..=59 => format!("{s} s ago"),
-        60..=3599 => format!("{} min ago", s / 60),
-        _ => format!("at {}", local(t, "%H:%M")),
-    }
 }
 
 pub(crate) fn truncate(s: &str, n: usize) -> String {
@@ -1053,6 +1032,7 @@ pub(crate) fn truncate(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     #[test]
     fn updated_hover_lists_activity_next_update_and_markets() {

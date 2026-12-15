@@ -4,8 +4,9 @@
 use eframe::egui::{self, RichText, Ui};
 use fondkoll_engine::SourceHealth;
 
+use crate::locale::ago;
 use crate::theme::{AMBER, GREEN, MUTED, RED};
-use crate::ui::{ago, truncate};
+use crate::ui::truncate;
 
 /// The top bar's mark for the data sources: a green dot while every source
 /// answers, amber when some are failing. Click for the Sources window.

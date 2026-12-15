@@ -18,6 +18,8 @@ fondkoll-data.workspace = true
 fondkoll-engine.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+fluent-bundle.workspace = true
+unic-langid.workspace = true
 dirs.workspace = true
 eframe.workspace = true
 egui_plot.workspace = true
@@ -33,6 +35,8 @@ tracing-appender.workspace = true
 winreg = "0.56.0"
 
 [dev-dependencies]
+# Parses the translation files in the i18n tests (the version fluent-bundle uses).
+fluent-syntax = "0.12.0"
 tempfile.workspace = true
 # Reads window state as eframe stores it (fund_list tests).
 ron = "0.12.3"

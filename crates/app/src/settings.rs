@@ -11,6 +11,7 @@ use fondkoll_data::secrets::{self, SecretStore};
 use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
 use fondkoll_engine::EngineHandle;
 
+use crate::i18n::{LANGUAGES, Language};
 use crate::lookup::Lookup;
 
 const MUTED: Color32 = Color32::from_gray(150);
@@ -142,6 +143,7 @@ impl FundEditor {
 struct Draft {
     doc: ConfigDocument,
     base_currency: String,
+    language: Language,
     refresh_seconds: u64,
     benchmarks: String,
     /// Alert thresholds in percent; `None` is off.
@@ -171,6 +173,7 @@ impl Draft {
         let dir = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         Ok(Draft {
             base_currency: cfg.base_currency.to_string(),
+            language: cfg.language,
             refresh_seconds: cfg.refresh_seconds,
             benchmarks: cfg
                 .benchmarks
@@ -236,6 +239,9 @@ impl Draft {
                 .parse()
                 .map_err(|e| format!("base currency: {e}"))?;
             doc.set_base_currency(base);
+        }
+        if self.language != was.language {
+            doc.set_language(self.language);
         }
         if self.refresh_seconds != was.refresh_seconds {
             doc.set_refresh_seconds(self.refresh_seconds);
@@ -778,12 +784,26 @@ fn currency_combo(ui: &mut Ui, id: &str, value: &mut String, allow_default: bool
     });
 }
 
+/// A language as it names itself.
+fn language_name(l: Language) -> &'static str {
+    LANGUAGES.iter().find(|(x, _)| *x == l).map_or("English", |(_, n)| n)
+}
+
 fn general_tab(ui: &mut Ui, d: &mut Draft) {
     let default_data = d.defaults.data_dir().display().to_string();
     egui::Grid::new("general")
         .num_columns(2)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
+            ui.label("Language");
+            egui::ComboBox::from_id_salt("language")
+                .selected_text(language_name(d.language))
+                .show_ui(ui, |ui| {
+                    for (l, name) in LANGUAGES {
+                        ui.selectable_value(&mut d.language, l, name);
+                    }
+                });
+            ui.end_row();
             ui.label("Show results in");
             currency_combo(ui, "base_ccy", &mut d.base_currency, false);
             ui.end_row();
@@ -1137,5 +1157,19 @@ mod tests {
         let cfg = d.save().unwrap();
         assert_eq!(cfg.funds.len(), 1);
         assert_eq!(cfg.funds[0].name, "Tech");
+    }
+
+    #[test]
+    fn draft_saves_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(&path, "# mine\n").unwrap();
+        let mut d = Draft::load(path.clone()).unwrap();
+        assert_eq!(d.language, Language::En);
+        d.save().unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("language"));
+        d.language = Language::Sv;
+        assert_eq!(d.save().unwrap().language, Language::Sv);
+        assert_eq!(Draft::load(path).unwrap().language, Language::Sv);
     }
 }

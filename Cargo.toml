@@ -25,6 +25,8 @@ fondkoll-engine = { path = "crates/engine" }
 
 chrono = { version = "0.4.46", features = ["serde"] }
 chrono-tz = "0.10.4"
+fluent-bundle = "0.16.0"
+unic-langid = "0.9.6"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 approx = "0.7.0"

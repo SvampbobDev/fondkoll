@@ -225,6 +225,10 @@ impl ConfigDocument {
         self.doc["base_currency"] = value(c.to_string());
     }
 
+    pub fn set_language(&mut self, l: crate::Language) {
+        self.doc["language"] = value(l.code());
+    }
+
     pub fn set_refresh_seconds(&mut self, s: u64) {
         self.doc["refresh_seconds"] = value(i64::try_from(s).unwrap_or(i64::MAX));
     }
@@ -601,6 +605,21 @@ valuation_point = "close 23:00 Europe/Stockholm"
         assert_eq!(cfg.funds[1].isin.as_str(), "SE0000538944");
         assert_eq!(cfg.funds[1].nav_currency, Some(Currency::SEK));
         assert_eq!(cfg.path.as_deref(), Some(d.path()));
+    }
+
+    #[test]
+    fn set_language_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        d.set_language(crate::Language::Sv);
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.language, crate::Language::Sv);
+        let text = std::fs::read_to_string(d.path()).unwrap();
+        assert!(text.contains("language = \"sv\""), "{text}");
+        assert_eq!(
+            ConfigDocument::open(d.path()).unwrap().config().unwrap().language,
+            crate::Language::Sv
+        );
     }
 
     #[test]

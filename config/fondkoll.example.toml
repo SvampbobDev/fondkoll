@@ -11,6 +11,9 @@ version = 1
 # Currency results are shown in.
 base_currency = "SEK"
 
+# Language of the window: "en" (English, the default) or "sv" (Swedish).
+# language = "sv"
+
 # Database, downloads and caches. Default: %LOCALAPPDATA%\fondkoll on Windows.
 # data_dir = "D:/Data/fondkoll"
 

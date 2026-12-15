@@ -20,8 +20,9 @@ use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow, daily_currency_key};
 
+use crate::locale::{self, local, pct};
 use crate::theme::{GREEN, MUTED, RED};
-use crate::ui::{local, local_ts, pct, signed};
+use crate::ui::signed;
 
 /// Ranges offered for the chart.
 const RANGES: [Period; 8] = [
@@ -702,13 +703,13 @@ impl HistoryView {
             .include_y(0.0)
             .include_x(w.start.timestamp() as f64)
             .include_x(w.end.timestamp() as f64)
-            .x_axis_formatter(|mark, _| local_ts(mark.value, "%a %H:%M"))
+            .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
             .y_axis_formatter(|mark, _| format!("{:+.2}%", mark.value))
             .label_formatter(|pos| {
                 let p = match pos {
                     HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
                 };
-                Some(format!("{}\n{:+.2}%", local_ts(p.x, "%a %H:%M"), p.y))
+                Some(format!("{}\n{:+.2}%", locale::day_time_ts(p.x), p.y))
             })
             .show(ui, |p| {
                 p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));

@@ -228,6 +228,25 @@ impl FundConfig {
     }
 }
 
+/// Language of the window (`language` in the config).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Sv,
+}
+
+impl Language {
+    /// The value written in the config file.
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::Sv => "sv",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -238,6 +257,9 @@ pub struct Config {
     pub version: Option<u32>,
     #[serde(default = "default_base")]
     pub base_currency: Currency,
+    /// Language of the window; missing means English.
+    #[serde(default)]
+    pub language: Language,
     /// Database, downloads and caches. Default: the platform data directory.
     pub data_dir: Option<PathBuf>,
     /// Folder with manual holdings files (`<ISIN>.toml`). Default: `<data_dir>/holdings`.
@@ -579,6 +601,19 @@ mod tests {
         let o = cfg.overrides(Some(f));
         assert_eq!(o[&tsmc].as_str(), "TSM"); // fund-level wins
         assert_eq!(o.len(), 2);
+    }
+
+    #[test]
+    fn language_defaults_to_english_and_reads_sv() {
+        assert_eq!(Config::from_toml("").unwrap().language, Language::En);
+        assert_eq!(Config::from_toml("language = \"sv\"").unwrap().language, Language::Sv);
+    }
+
+    #[test]
+    fn unknown_language_is_an_error() {
+        let e = Config::from_toml("language = \"de\"").unwrap_err().to_string();
+        assert!(e.contains("en") && e.contains("sv"), "{e}");
+        assert!(Config::from_toml("language = \"SV\"").is_err());
     }
 
     #[test]
