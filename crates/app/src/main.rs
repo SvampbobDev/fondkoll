@@ -8,6 +8,7 @@
 
 mod history;
 mod holdings;
+mod install;
 mod logging;
 mod lookup;
 mod settings;
@@ -96,6 +97,7 @@ fn main() -> ExitCode {
         return run_export(&cfg, dir);
     }
     logging::init(Some(&cfg.data_dir().join("logs")));
+    install::sync_installed_version();
     match ui::run(cfg, note) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

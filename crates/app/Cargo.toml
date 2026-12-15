@@ -28,6 +28,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# The version shown in Installed apps, kept current after in-app updates (install.rs).
+winreg = "0.56.0"
+
 [dev-dependencies]
 tempfile.workspace = true
 
