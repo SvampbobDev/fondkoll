@@ -34,6 +34,19 @@ pub enum ConfidenceLevel {
     High,
 }
 
+impl ConfidenceLevel {
+    /// The level a score falls in: High from 0.75, Medium from 0.5.
+    pub fn of(score: f64) -> ConfidenceLevel {
+        if score >= 0.75 {
+            ConfidenceLevel::High
+        } else if score >= 0.5 {
+            ConfidenceLevel::Medium
+        } else {
+            ConfidenceLevel::Low
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Confidence {
     pub score: f64,
@@ -77,13 +90,7 @@ impl Confidence {
 
         let data_score = clamp01(explained * live_factor * age_factor * fx_factor);
         let score = clamp01(data_score * te_factor);
-        let level = if score >= 0.75 {
-            ConfidenceLevel::High
-        } else if score >= 0.5 {
-            ConfidenceLevel::Medium
-        } else {
-            ConfidenceLevel::Low
-        };
+        let level = ConfidenceLevel::of(score);
         Confidence {
             score,
             level,
@@ -95,6 +102,15 @@ impl Confidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_follows_the_score_thresholds() {
+        assert_eq!(ConfidenceLevel::of(0.75), ConfidenceLevel::High);
+        assert_eq!(ConfidenceLevel::of(0.749), ConfidenceLevel::Medium);
+        assert_eq!(ConfidenceLevel::of(0.5), ConfidenceLevel::Medium);
+        assert_eq!(ConfidenceLevel::of(0.49), ConfidenceLevel::Low);
+        assert_eq!(ConfidenceLevel::of(f64::NAN), ConfidenceLevel::Low);
+    }
 
     fn base() -> ConfidenceInputs {
         ConfidenceInputs {

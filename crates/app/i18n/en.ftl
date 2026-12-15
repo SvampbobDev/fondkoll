@@ -213,3 +213,63 @@ region-japan = Japan
 region-asia-pacific = Asia-Pacific
 region-emerging = Emerging markets
 region-unknown = Unknown
+
+## How accurate tab (accuracy.rs)
+
+accuracy-sentence = { $days ->
+    [one] On the last day the estimate was within { $error } of the official price.
+   *[other] Over the last { $days } days the estimate was within { $error } of the official price on a typical day, and got the direction right { $hit } of the time.
+}
+accuracy-sentence-no-direction = { $days ->
+    [one] On the last day the estimate was within { $error } of the official price.
+   *[other] Over the last { $days } days the estimate was within { $error } of the official price on a typical day.
+}
+accuracy-none-yet = No official prices to compare with yet: each day's last estimate is saved at the valuation point.
+accuracy-suggestion = Another valuation point, { $candidate }, matches this fund's official prices better.
+accuracy-use-it = Use it
+accuracy-use-it-hover = Saves it in the fund's settings. The fund's estimates so far are deleted and its past days worked out again with the new setting.
+accuracy-saved = Saved. Past days are being worked out again with { $candidate }.
+accuracy-save-failed = Could not save it: { $error }
+accuracy-official-price = Official price
+accuracy-estimate = Estimate
+accuracy-difference = Difference
+accuracy-typical-error = Typical error
+accuracy-col-day = Day
+accuracy-col-estimate = Estimate
+accuracy-col-official = Official price
+accuracy-col-difference = Difference
+accuracy-col-sure = How sure
+accuracy-folded-hover = The fund published no official price on { $days }; this one covers it, and the estimate is the days together.
+accuracy-none-published = none published
+accuracy-none-published-hover = The fund published no official price this day; the estimate counts in the next day's.
+accuracy-waiting = waiting
+accuracy-score-hover = Confidence score { $score }, from 0 to 1
+accuracy-includes = incl. { $days }
+accuracy-replayed = replayed
+accuracy-stats = { $days ->
+    [one] 1 day with an official price
+   *[other] { $days } days with an official price
+} · mean abs. error { $mae } · RMSE { $rmse } · bias { $bias } · direction right { $direction } · correlation { $correlation }
+accuracy-stats-none = { $days ->
+    [one] 1 final estimate, none with an official price yet
+   *[other] { $days } final estimates, none with an official price yet
+}
+accuracy-outliers = { $n ->
+    [one] 1 outlier day left out
+   *[other] { $n } outlier days left out
+}
+accuracy-replayed-days = { $n } of { $days } days replayed from 15-minute or hourly prices with today's holdings.
+accuracy-tracking = Tracking error ±{ $error }.
+accuracy-tracking-relative = Tracking error ±{ $error }: { $relative } of a typical day's move (±{ $volatility }); it feeds into how sure the estimate is.
+accuracy-scale = The whole estimate is tuned ×{ $factor }.
+accuracy-residual-beta = The estimated part is tuned ×{ $factor }.
+accuracy-valuation-title = Valuation points tested on { $date }
+accuracy-valuation-better = The suggested one has R² { $best } against { $current } for the current one, over { $days } days.
+accuracy-valuation-too-few = { $days } days to test valuation points on so far; { $needed } are needed.
+accuracy-valuation-none-better = No tested valuation point fits clearly better than the current one (R² { $r2 } over { $days } days).
+accuracy-valuation-explained = Each setting replays the fund's past days from 15-minute prices, without tuning. R² says how much of the official price's moves its estimates follow (1 is all); RMSE is their typical miss.
+accuracy-col-valuation = Valuation point
+accuracy-col-fx = Exchange rate
+accuracy-fx-at-valuation = at the valuation point
+accuracy-current = current
+accuracy-suggested = suggested

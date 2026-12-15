@@ -213,3 +213,63 @@ region-japan = Japan
 region-asia-pacific = Asien och Stillahavet
 region-emerging = Tillväxtmarknader
 region-unknown = Okänd
+
+## Träffsäkerhet-fliken (accuracy.rs)
+
+accuracy-sentence = { $days ->
+    [one] Under den senaste dagen hamnade uppskattningen högst { $error } ifrån fondkursen.
+   *[other] Under de senaste { $days } dagarna hamnade uppskattningen en vanlig dag högst { $error } ifrån fondkursen, och visade rätt riktning { $hit } av gångerna.
+}
+accuracy-sentence-no-direction = { $days ->
+    [one] Under den senaste dagen hamnade uppskattningen högst { $error } ifrån fondkursen.
+   *[other] Under de senaste { $days } dagarna hamnade uppskattningen en vanlig dag högst { $error } ifrån fondkursen.
+}
+accuracy-none-yet = Inga fondkurser att jämföra med än: varje dags sista uppskattning sparas vid värderingstidpunkten.
+accuracy-suggestion = En annan värderingstidpunkt, { $candidate }, stämmer bättre med fondens kurser.
+accuracy-use-it = Använd den
+accuracy-use-it-hover = Sparar den i fondens inställningar. Fondens uppskattningar hittills raderas och tidigare dagar räknas om med den nya inställningen.
+accuracy-saved = Sparat. Tidigare dagar räknas om med { $candidate }.
+accuracy-save-failed = Kunde inte spara: { $error }
+accuracy-official-price = Fondkurs
+accuracy-estimate = Uppskattning
+accuracy-difference = Skillnad
+accuracy-typical-error = Typiskt fel
+accuracy-col-day = Dag
+accuracy-col-estimate = Uppskattning
+accuracy-col-official = Fondkurs
+accuracy-col-difference = Skillnad
+accuracy-col-sure = Hur säker
+accuracy-folded-hover = Fonden publicerade ingen fondkurs { $days }; den här täcker även den dagen, och uppskattningen gäller dagarna tillsammans.
+accuracy-none-published = ingen publicerad
+accuracy-none-published-hover = Fonden publicerade ingen fondkurs den här dagen; uppskattningen räknas in i nästa dags.
+accuracy-waiting = väntar
+accuracy-score-hover = Säkerhetspoäng { $score }, från 0 till 1
+accuracy-includes = inkl. { $days }
+accuracy-replayed = omräknad
+accuracy-stats = { $days ->
+    [one] 1 dag med fondkurs
+   *[other] { $days } dagar med fondkurs
+} · medelabsolutfel { $mae } · RMSE { $rmse } · snedvridning { $bias } · rätt riktning { $direction } · korrelation { $correlation }
+accuracy-stats-none = { $days ->
+    [one] 1 slutlig uppskattning, ingen med fondkurs än
+   *[other] { $days } slutliga uppskattningar, ingen med fondkurs än
+}
+accuracy-outliers = { $n ->
+    [one] 1 avvikande dag utelämnad
+   *[other] { $n } avvikande dagar utelämnade
+}
+accuracy-replayed-days = { $n } av { $days } dagar omräknade från 15-minuters- eller timkurser med dagens innehav.
+accuracy-tracking = Avvikelse ±{ $error }.
+accuracy-tracking-relative = Avvikelse ±{ $error }: { $relative } av en vanlig dags rörelse (±{ $volatility }); den påverkar hur säker uppskattningen är.
+accuracy-scale = Hela uppskattningen är justerad ×{ $factor }.
+accuracy-residual-beta = Den uppskattade delen är justerad ×{ $factor }.
+accuracy-valuation-title = Värderingstidpunkter testade { $date }
+accuracy-valuation-better = Den föreslagna har R² { $best } mot { $current } för den nuvarande, över { $days } dagar.
+accuracy-valuation-too-few = { $days } dagar att testa värderingstidpunkter på hittills; { $needed } behövs.
+accuracy-valuation-none-better = Ingen testad värderingstidpunkt passar tydligt bättre än den nuvarande (R² { $r2 } över { $days } dagar).
+accuracy-valuation-explained = Varje inställning räknar om fondens tidigare dagar från 15-minuterskurser, utan justering. R² visar hur mycket av fondkursens rörelser uppskattningarna följer (1 är allt); RMSE är deras typiska miss.
+accuracy-col-valuation = Värderingstidpunkt
+accuracy-col-fx = Växelkurs
+accuracy-fx-at-valuation = vid värderingstidpunkten
+accuracy-current = nuvarande
+accuracy-suggested = föreslagen
