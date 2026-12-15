@@ -1,0 +1,46 @@
+# Checks every push to master and every pull request: formatting, clippy and the tests, the same checks the release
+# workflow runs before it builds. Network tests stay #[ignore]d here; live.yml runs them once a week.
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "site/**"
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "site/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
