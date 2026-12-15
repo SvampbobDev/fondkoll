@@ -200,7 +200,13 @@ impl eframe::App for FondkollApp {
                             (DetailTab::History, "History"),
                             (DetailTab::Accuracy, "Accuracy"),
                         ] {
-                            ui.selectable_value(&mut self.tab, t, label);
+                            let text = RichText::new(label);
+                            let text = if self.tab == t {
+                                text.color(crate::theme::ACCENT)
+                            } else {
+                                text
+                            };
+                            ui.selectable_value(&mut self.tab, t, text);
                         }
                     });
                     ui.separator();
@@ -291,6 +297,11 @@ pub(crate) fn stored_note(at: DateTime<Utc>) -> String {
     format!("Last stored estimate, from {}. Updating…", local(at, "%a %H:%M"))
 }
 
+/// A secondary line of the fund header.
+fn secondary(text: impl Into<String>) -> RichText {
+    RichText::new(text).size(crate::theme::SMALL).color(MUTED)
+}
+
 /// Name, headline estimate and the facts behind it.
 fn detail_header(ui: &mut Ui, f: &FundView) {
     ui.add_space(6.0);
@@ -360,10 +371,28 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
 
     ui.horizontal_wrapped(|ui| {
         if let Some(r) = f.reference {
-            ui.label(RichText::new(format!("Measured from {}", local(r, "%a %d %b %H:%M"))).color(MUTED));
+            ui.label(secondary(format!("Measured from {}", local(r, "%a %d %b %H:%M"))));
         }
         if let Some(n) = f.next_valuation {
-            ui.label(RichText::new(format!("· estimate for the NAV of {}", local(n, "%a %d %b %H:%M"))).color(MUTED));
+            ui.label(secondary(format!(
+                "· estimate for the NAV of {}",
+                local(n, "%a %d %b %H:%M")
+            )));
+        }
+        // Columns of the old overview table that the fund list does not show.
+        match (&f.estimate, f.stored_estimate()) {
+            (Some(e), _) => {
+                ui.label(secondary(format!("· updated {}", local(e.at, "%H:%M"))));
+            }
+            (None, Some(p)) => {
+                ui.label(secondary(format!("· updated {}", local(p.ts, "%H:%M"))))
+                    .on_hover_text(stored_note(p.ts));
+            }
+            (None, None) => {}
+        }
+        if let Some(te) = f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error) {
+            ui.label(secondary(format!("· tracking error ±{:.2}%", te * 100.0)))
+                .on_hover_text("Recent root-mean-square error of final estimates against published NAVs");
         }
     });
     if let Some(h) = &f.holdings {
@@ -379,7 +408,7 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
         if h.unresolved_pending > 0 {
             text.push_str(&format!(" · {} still to look up", h.unresolved_pending));
         }
-        ui.label(RichText::new(text).color(MUTED));
+        ui.label(secondary(text));
     }
     if let Some(n) = &f.last_nav {
         let mut text = format!("Last NAV: {:.4} {} on {}", n.value, n.currency, n.date);
@@ -389,7 +418,7 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
         if let Some(s) = &n.source_id {
             text.push_str(&format!(" · from {s}"));
         }
-        ui.label(RichText::new(text).color(MUTED));
+        ui.label(secondary(text));
     }
     if let Some(m) = &f.model {
         let terms: Vec<String> = m
@@ -403,15 +432,12 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
         } else {
             "fit too weak to use"
         };
-        ui.label(
-            RichText::new(format!(
-                "Proxy model: {} · R² {:.2} over {} days · {use_note}",
-                terms.join(", "),
-                m.r_squared,
-                m.n_obs
-            ))
-            .color(MUTED),
-        );
+        ui.label(secondary(format!(
+            "Proxy model: {} · R² {:.2} over {} days · {use_note}",
+            terms.join(", "),
+            m.r_squared,
+            m.n_obs
+        )));
     }
 }
 
