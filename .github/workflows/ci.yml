@@ -1,5 +1,6 @@
 # Checks every push to master and every pull request: formatting, clippy and the tests. The release workflow runs
-# only the tests, so formatting and clippy are checked here alone.
+# only the tests, so formatting and clippy are checked here alone. It reads the cache this workflow saves on master
+# (shared-key "checks"), so keep CARGO_ variables and the toolchain components the same in both.
 # Network tests stay #[ignore]d here; live.yml runs them once a week.
 name: CI
 
@@ -24,6 +25,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # No debug info in debug and test builds: a smaller target folder, so the cache saves and restores faster.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   check:
@@ -36,6 +39,10 @@ jobs:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          # Caches saved by a pull request are only visible to that pull request.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Format
         run: cargo fmt --all -- --check

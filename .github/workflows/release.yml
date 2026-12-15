@@ -1,11 +1,13 @@
 # Builds the program for a release created on GitHub and attaches it.
 #
 # Create the release on GitHub (Releases → Draft a new release) with a new tag `vMAJOR.MINOR.PATCH`, e.g. v0.2.0,
-# and publish it. This workflow then builds that tag with the tag's version, runs the tests, and uploads
-# fondkoll-windows-x86_64.exe and its .sha256, which the app's update check looks for, and the installer
-# fondkoll-setup-windows-x86_64.exe with its .sha256. The app ignores a release
-# until the program is attached, and ignores pre-releases. If the workflow fails, fix the cause and re-run it from
-# the Actions tab.
+# and publish it. This workflow then runs the tests and, at the same time, builds that tag with the tag's version.
+# Once both pass it uploads fondkoll-windows-x86_64.exe and its .sha256, which the app's update check looks for, and
+# the installer fondkoll-setup-windows-x86_64.exe with its .sha256. The app ignores a release until the program is
+# attached, and ignores pre-releases. If the workflow fails, fix the cause and re-run it from the Actions tab.
+#
+# Caches made on a tag can only be read by that same tag, so this workflow saves none. The tests read CI's cache from
+# master instead: same shared-key, same CARGO_ variables and no version change, so the cache key matches.
 name: Release
 
 on:
@@ -13,7 +15,7 @@ on:
     types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.event.release.tag_name }}
@@ -26,6 +28,28 @@ env:
   SETUP: fondkoll-setup-windows-x86_64.exe
 
 jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      # Keep in step with ci.yml, or the cache key differs.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks
+          save-if: false
+
+      - name: Tests
+        run: cargo test --workspace
+
   build:
     runs-on: windows-latest
     steps:
@@ -52,11 +76,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Tests
-        run: cargo test --workspace
-
+      # No cache: a release build shares nothing with CI's debug builds.
       - name: Build
         run: cargo build --release --bin fondkoll
 
@@ -83,16 +103,32 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $PWD "dist\$env:SETUP.sha256"), "$hash  $env:SETUP`n")
           "$env:SETUP $env:VERSION sha256 $hash"
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Attaches the files only when the tests and the build both passed.
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
       - name: Attach to the release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          set -euo pipefail
           # The checksum first: the app installs only once the program is attached.
-          gh release upload $env:TAG "dist\$env:ASSET.sha256" --clobber --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -ne 0) { throw "upload of the checksum failed" }
-          gh release upload $env:TAG "dist\$env:ASSET" --clobber --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -ne 0) { throw "upload of the program failed" }
-          gh release upload $env:TAG "dist\$env:SETUP" "dist\$env:SETUP.sha256" --clobber --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -ne 0) { throw "upload of the installer failed" }
+          gh release upload "$TAG" "dist/$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "dist/$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "dist/$SETUP" "dist/$SETUP.sha256" --clobber --repo "$GITHUB_REPOSITORY"

@@ -53,8 +53,10 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 * `app/src/update.rs`: the top-bar notice (Update / What's new / Restart) and the clickable version label.
   Restart starts the program again from the path captured at start, with the same arguments, and closes this one.
 * Publishing: create and publish a release on GitHub with a new tag `vX.Y.Z`. `.github/workflows/release.yml`
-  (on `windows-latest`) then sets the workspace version from the tag, runs the tests, builds, and attaches
-  the exe and its `.sha256`, then the installer `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. Until the exe
+  then runs the tests in one `windows-latest` job and, in parallel, sets the workspace version from the tag and
+  builds in another. Once both pass, a third (Linux) job attaches the exe and its `.sha256`, then the installer
+  `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. The tests reuse CI's cache from `master` (shared-key
+  `checks`); the release saves no cache, since a cache made on a tag is visible to that tag alone. Until the exe
   is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is only what
   local builds report.
 * Installer: `installer/fondkoll.iss` (Inno Setup 6; the workflow installs it with Chocolatey if the runner lacks
