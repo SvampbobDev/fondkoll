@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use fondkoll_core::{Currency, FxFixing, Isin, ValuationPoint};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
-use crate::config::{Config, FundConfig};
+use crate::config::{CONFIG_VERSION, Config, FundConfig};
 use crate::error::{DataError, Result};
 
 /// The three credentials in `[api]`.
@@ -394,6 +394,14 @@ impl ConfigDocument {
     /// Check the document and write it to its path (atomically, creating
     /// the folder if needed). Returns the saved config.
     pub fn save(&self) -> Result<Config> {
+        let mut this = self.clone();
+        if !this.doc.contains_key("version") {
+            this.doc.insert("version", value(i64::from(CONFIG_VERSION)));
+        }
+        this.save_as_is()
+    }
+
+    fn save_as_is(&self) -> Result<Config> {
         let cfg = self.config()?;
         if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)
@@ -512,6 +520,21 @@ mod tests {
         assert_eq!(move_legacy_config(&from, &to, &program).unwrap(), None);
         assert!(from.exists());
         assert_eq!(std::fs::read_to_string(&to).unwrap(), text);
+    }
+
+    #[test]
+    fn saving_writes_the_format_version_and_a_newer_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "# mine\nbase_currency = \"SEK\"\n").unwrap();
+        let cfg = ConfigDocument::open(&path).unwrap().save().unwrap();
+        assert_eq!(cfg.version, Some(CONFIG_VERSION));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# mine") && text.contains("version = 1"), "{text}");
+
+        let newer = format!("version = {}\n", CONFIG_VERSION + 1);
+        let err = Config::from_toml(&newer).unwrap_err().to_string();
+        assert!(err.contains("newer Fondkoll"), "{err}");
     }
 
     #[test]

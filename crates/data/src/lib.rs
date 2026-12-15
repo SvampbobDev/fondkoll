@@ -15,6 +15,7 @@ pub mod holdings;
 pub mod http;
 pub mod nav;
 pub mod resolve;
+pub mod secrets;
 pub mod store;
 pub mod traits;
 pub mod types;

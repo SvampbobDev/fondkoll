@@ -34,6 +34,8 @@ toml = "1.2.3"
 # Edits fondkoll.toml from the settings window, keeping comments and layout.
 toml_edit = "0.25.21"
 tracing = "0.1.44"
+# API keys entered in Settings, in Windows Credential Manager (data/src/secrets.rs).
+keyring = "4.2.0"
 quick-xml = "0.42.0"
 # Read-only zip support; FI files are deflate-compressed.
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }

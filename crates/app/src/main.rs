@@ -86,6 +86,28 @@ fn load_config(explicit: Option<&std::path::Path>) -> Result<(Config, String), S
     }
 }
 
+/// Move API keys saved as plain text in the config into Windows Credential
+/// Manager (only for the config in its normal place; see
+/// `fondkoll_data::secrets`). If that fails they stay in the file and work.
+fn move_keys_to_store(cfg: &Config) {
+    let Some(path) = cfg.path.as_deref() else { return };
+    let Some(store) = fondkoll_data::secrets::store_for(Some(path)) else {
+        return;
+    };
+    let result = fondkoll_data::ConfigDocument::open(path).and_then(|mut doc| {
+        let n = fondkoll_data::secrets::move_values_to_store(&mut doc, &store)?;
+        if n > 0 {
+            doc.save()?;
+        }
+        Ok(n)
+    });
+    match result {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("moved {n} API key(s) from the config file to Windows Credential Manager"),
+        Err(e) => tracing::warn!("API keys stay in the config file: {e}"),
+    }
+}
+
 /// Older versions read `fondkoll.toml` from the folder they started in,
 /// normally next to the program. Move such a file to the config's one place,
 /// once. Not for development builds, and not when `FONDKOLL_CONFIG` names a
@@ -128,6 +150,7 @@ fn main() -> ExitCode {
     }
     logging::init(Some(&cfg.data_dir().join("logs")));
     tracing::info!("{note}");
+    move_keys_to_store(&cfg);
     install::sync_installed_version();
     match ui::run(cfg, note) {
         Ok(()) => ExitCode::SUCCESS,

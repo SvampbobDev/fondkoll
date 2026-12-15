@@ -5,6 +5,9 @@
 # FONDKOLL_CONFIG environment variable use another file. A fondkoll.toml in
 # this repository is in .gitignore, so credentials in it stay local.
 
+# The file format; the Settings window writes it.
+version = 1
+
 # Currency results are shown in.
 base_currency = "SEK"
 
@@ -26,7 +29,10 @@ refresh_seconds = 60
 # benchmarks = ["^OMX", "^GSPC"]
 
 # Credentials are read from the named environment variable first, then from
-# `value`. All are optional.
+# `value`, then from Windows Credential Manager. All are optional. For this file
+# in %APPDATA%\fondkoll, a `value` (or one entered in Settings) is moved into
+# Windows Credential Manager when the app starts, so no key stays here in plain
+# text; a file used with --config keeps its values.
 [api]
 openfigi_key = { env = "OPENFIGI_API_KEY" }    # raises OpenFIGI rate limits
 sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # needed for SEC N-PORT; SEC asks for "Name email@example.com"

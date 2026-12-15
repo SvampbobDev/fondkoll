@@ -29,4 +29,4 @@ jobs:
         env:
           FONDKOLL_SEC_UA: ${{ secrets.FONDKOLL_SEC_UA }}
         # One at a time, to keep the requests to each source few and spaced out.
-        run: cargo test -p fondkoll-data -- --ignored --test-threads=1
+        run: cargo test -p fondkoll-data live_ -- --ignored --test-threads=1

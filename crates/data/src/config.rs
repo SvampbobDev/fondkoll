@@ -19,6 +19,8 @@ use crate::types::FundQuery;
 
 pub const FILE_NAME: &str = "fondkoll.toml";
 pub const CONFIG_ENV: &str = "FONDKOLL_CONFIG";
+/// The version of the config format this program reads and writes.
+pub const CONFIG_VERSION: u32 = 1;
 
 /// A credential. `Debug` never prints the value.
 #[derive(Clone, PartialEq, Eq)]
@@ -52,12 +54,21 @@ pub struct CredentialConfig {
 }
 
 impl CredentialConfig {
-    /// Resolve with `get_env` (normally `std::env::var`); `default_env` is
-    /// used when no variable name is configured.
-    fn resolve(&self, default_env: &str, get_env: &dyn Fn(&str) -> Option<String>) -> Option<Secret> {
+    /// The environment variable (read with `get_env`, normally
+    /// `std::env::var`; `default_env` when no name is configured), else a
+    /// value in the file (newer than the stored one: values are moved out of
+    /// the file into the store), else the value in the credential store.
+    fn resolve(
+        &self,
+        default_env: &str,
+        get_env: &dyn Fn(&str) -> Option<String>,
+        stored: Option<String>,
+    ) -> Option<Secret> {
         let var = self.env.as_deref().unwrap_or(default_env);
         get_env(var)
-            .or_else(|| self.value.clone())
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| self.value.clone().filter(|v| !v.trim().is_empty()))
+            .or(stored)
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
             .map(Secret)
@@ -220,6 +231,11 @@ impl FundConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// The file format's version ([`CONFIG_VERSION`]), written by the Settings
+    /// window. A file from a newer Fondkoll is refused rather than misread;
+    /// an older one is migrated when it is read, once a format change needs it.
+    #[serde(default)]
+    pub version: Option<u32>,
     #[serde(default = "default_base")]
     pub base_currency: Currency,
     /// Database, downloads and caches. Default: the platform data directory.
@@ -339,6 +355,12 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Some(v) = self.version.filter(|v| *v > CONFIG_VERSION) {
+            return Err(DataError::Config(format!(
+                "the file is version {v}, from a newer Fondkoll; this one reads up to version {CONFIG_VERSION}. \
+                 Update Fondkoll."
+            )));
+        }
         let mut seen = HashSet::new();
         for f in &self.funds {
             if !seen.insert(f.isin) {
@@ -465,15 +487,31 @@ impl Config {
             .collect()
     }
 
+    /// The API keys: environment, then the file, then Windows Credential
+    /// Manager (for the config in its normal place, see `secrets.rs`).
     pub fn credentials(&self) -> Credentials {
-        self.credentials_with(&|k| std::env::var(k).ok())
+        let store = crate::secrets::store_for(self.path.as_deref());
+        let store = store.as_ref().map(|s| s as &dyn crate::secrets::SecretStore);
+        self.credentials_with(&|k| std::env::var(k).ok(), store)
     }
 
-    fn credentials_with(&self, get_env: &dyn Fn(&str) -> Option<String>) -> Credentials {
+    fn credentials_with(
+        &self,
+        get_env: &dyn Fn(&str) -> Option<String>,
+        store: Option<&dyn crate::secrets::SecretStore>,
+    ) -> Credentials {
+        use crate::config_doc::CredentialKey as K;
+        let stored = |k| store.and_then(|s| s.get(k));
         Credentials {
-            openfigi_key: self.api.openfigi_key.resolve("OPENFIGI_API_KEY", get_env),
-            sec_user_agent: self.api.sec_user_agent.resolve("FONDKOLL_SEC_UA", get_env),
-            eodhd_key: self.api.eodhd_key.resolve("EODHD_API_KEY", get_env),
+            openfigi_key: self
+                .api
+                .openfigi_key
+                .resolve("OPENFIGI_API_KEY", get_env, stored(K::OpenFigi)),
+            sec_user_agent: self
+                .api
+                .sec_user_agent
+                .resolve("FONDKOLL_SEC_UA", get_env, stored(K::SecUserAgent)),
+            eodhd_key: self.api.eodhd_key.resolve("EODHD_API_KEY", get_env, stored(K::Eodhd)),
         }
     }
 }
@@ -574,11 +612,27 @@ mod tests {
             "EODHD_API_KEY" => Some("  ".to_owned()),
             _ => None,
         };
-        let c = cfg.credentials_with(&env);
+        let c = cfg.credentials_with(&env, None);
         assert_eq!(c.openfigi_key.as_ref().unwrap().expose(), "from-env");
         assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
         assert!(c.eodhd_key.is_none()); // blank counts as unset
         assert!(!format!("{c:?}").contains("from-env"));
+
+        // The credential store comes last: a value in the file is newer.
+        let store = crate::secrets::tests::MemoryStore::default();
+        use crate::secrets::SecretStore;
+        store.set(crate::CredentialKey::SecUserAgent, "stored ua").unwrap();
+        store.set(crate::CredentialKey::OpenFigi, "stored key").unwrap();
+        let c = cfg.credentials_with(&env, Some(&store));
+        assert_eq!(c.openfigi_key.as_ref().unwrap().expose(), "from-env");
+        assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
+        store.set(crate::CredentialKey::Eodhd, "stored eodhd").unwrap();
+        let c = cfg.credentials_with(&env, Some(&store));
+        assert_eq!(
+            c.eodhd_key.as_ref().unwrap().expose(),
+            "stored eodhd",
+            "blank env, no file value"
+        );
     }
 
     #[test]

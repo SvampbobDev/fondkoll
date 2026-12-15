@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use fondkoll_core::{Candidate, Currency, Isin};
+use fondkoll_data::secrets::{self, SecretStore};
 use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
 use fondkoll_engine::EngineHandle;
 
@@ -184,7 +185,22 @@ impl Draft {
             navs_dir: dir(&cfg.navs_dir),
             holdings_order: join(&cfg.defaults.holdings),
             nav_order: join(&cfg.defaults.nav),
-            credentials: CredentialKey::ALL.iter().map(|k| (*k, doc.credential(*k))).collect(),
+            credentials: {
+                // A value in the file wins (it is newer); else the stored one.
+                let store = secrets::store_for(Some(doc.path()));
+                CredentialKey::ALL
+                    .iter()
+                    .map(|k| {
+                        let mut c = doc.credential(*k);
+                        if c.value.trim().is_empty()
+                            && let Some(v) = store.as_ref().and_then(|s| s.get(*k))
+                        {
+                            c.value = v;
+                        }
+                        (*k, c)
+                    })
+                    .collect()
+            },
             mappings: [
                 cfg.country_proxies
                     .iter()
@@ -243,10 +259,20 @@ impl Draft {
         {
             doc.set_default_sources(&split(&self.holdings_order), &split(&self.nav_order));
         }
+        let store = secrets::store_for(Some(doc.path()));
         for ((k, c), (_, before)) in self.credentials.iter().zip(&was.credentials) {
             if c != before {
                 doc.set_credential(*k, c);
+                if let Some(s) = &store
+                    && c.value.trim().is_empty()
+                {
+                    s.delete(*k).map_err(|e| e.to_string())?;
+                }
             }
+        }
+        // Keys go to Windows Credential Manager, not into the file.
+        if let Some(s) = &store {
+            secrets::move_values_to_store(&mut doc, s).map_err(|e| e.to_string())?;
         }
         for (i, (table, title, ..)) in MAPPINGS.iter().enumerate() {
             let list = *table == "country_proxies";
@@ -837,13 +863,14 @@ fn sources_tab(ui: &mut Ui, d: &mut Draft) {
 }
 
 fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
-    ui.label(
-        RichText::new(
-            "All optional. An environment variable wins over a value saved here; saved values stay in \
-             your local config file.",
-        )
-        .color(MUTED),
-    );
+    let note = if secrets::store_for(Some(d.doc.path())).is_some() {
+        "All optional. An environment variable wins over a value saved here. Saved values are kept in \
+         Windows Credential Manager, not in the config file."
+    } else {
+        "All optional. An environment variable wins over a value saved here. This config file is not the \
+         one in %APPDATA%\\fondkoll, so saved values are written into it."
+    };
+    ui.label(RichText::new(note).color(MUTED));
     ui.checkbox(show, "Show values");
     ui.add_space(6.0);
     for (key, c) in &mut d.credentials {
