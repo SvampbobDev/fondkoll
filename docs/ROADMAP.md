@@ -4,13 +4,7 @@ Planned work in the order it should be done, most valuable for its effort first.
 goes (see [ARCHITECTURE.md](ARCHITECTURE.md)). Effort: **S** about a session, **M** a few sessions, **L** a stage of
 its own.
 
-## 1. Next: finish the installable app
-
-* **Website download → installer — S.** Once a release with the installer is out, point the website's download
-  buttons (`site/index.html`) at `fondkoll-setup-windows-x86_64.exe` instead of the plain program, and say on the
-  page that it installs without admin rights.
-
-## 2. Then: features
+## 1. Next: features
 
 * **A friendlier UI — L, in stages** (design: `docs/superpowers/specs/2026-12-15-ui-redesign-design.md`). For
   regular fund savers who found the app on the website: plain by default, the technical figures one click away.
@@ -23,7 +17,7 @@ its own.
   and a portfolio total. New `[[fund]] units` setting, the amount in the fund list and the fund's header, and a
   total. After the redesign, since it places these in the new layout.
 
-## 3. Measure before building
+## 2. Measure before building
 
 The estimates already track the NAVs closely on equity funds (a tracking error of about 0.3–0.5% on the test funds).
 These items are only worth building if a measurement shows they help.
@@ -36,7 +30,7 @@ These items are only worth building if a measurement shows they help.
   them untracked. Filings rarely carry the duration this needs. First check how much untracked bond weight the
   configured funds actually have.
 
-## 4. When needed
+## 3. When needed
 
 * **Fix mappings from the UI — M.** From the Holdings tab, set a ticker override or alternative listing for a
   holding, written into `fondkoll.toml` through `ConfigDocument::set_mapping`. Today it takes a trip to Settings →
@@ -51,6 +45,8 @@ These items are only worth building if a measurement shows they help.
 
 ## Done
 
+* Website download: the download buttons get the installer (`fondkoll-setup-windows-x86_64.exe`); the plain
+  program stays linked below them.
 * Code signing: decided against. The program and installer stay unsigned, so Windows SmartScreen warns about
   an unknown publisher; the user guide says how to run it anyway (*More info → Run anyway*).
 * App icon: a ring with an off-centre green dot (`assets/icon/`), in the program, its window, the installer
