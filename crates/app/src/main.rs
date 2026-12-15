@@ -13,6 +13,7 @@ mod logging;
 mod lookup;
 mod settings;
 mod sources;
+mod theme;
 mod ui;
 mod update;
 

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
-use eframe::egui::{self, Color32, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use egui_plot::{
     Bar, BarChart, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points, uniform_grid_spacer,
 };
@@ -17,24 +17,10 @@ use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
 use crate::settings::Settings;
 
-pub(crate) const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
-pub(crate) const RED: Color32 = Color32::from_rgb(235, 90, 90);
-pub(crate) const MUTED: Color32 = Color32::from_gray(150);
-pub(crate) const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
+use crate::theme::{AMBER, GREEN, MUTED, RED};
 
 /// Window size and position and the UI state, kept in the data folder.
 const WINDOW_STATE_FILE: &str = "window.ron";
-
-/// egui's default fonts without the emoji fonts, with Hack (the bundled
-/// monospace font) as a fallback for proportional text: Ubuntu-Light has no
-/// arrows (↑ ↓ →), which would otherwise render as empty boxes.
-fn fonts() -> egui::FontDefinitions {
-    let mut fonts = egui::FontDefinitions::default();
-    if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        family.push("Hack".to_owned());
-    }
-    fonts
-}
 
 pub fn run(cfg: Config, note: String) -> Result<(), String> {
     let mut viewport = egui::ViewportBuilder::default()
@@ -55,8 +41,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
         "Fondkoll",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_theme(egui::Theme::Dark);
-            cc.egui_ctx.set_fonts(fonts());
+            crate::theme::apply(&cc.egui_ctx);
             let ctx = cc.egui_ctx.clone();
             let updater = start_updater(&cfg, &cc.egui_ctx);
             let kept: UiState = cc
@@ -479,7 +464,7 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
     match &f.estimate {
         Some(e) => {
             ui.horizontal(|ui| {
-                ui.label(signed(e.base_return, 2).size(32.0).strong());
+                ui.label(crate::theme::semibold(signed(e.base_return, 2).size(crate::theme::HEADLINE)));
                 ui.vertical(|ui| {
                     ui.label(format!(
                         "in {} · {} in {} · FX {}",
@@ -505,7 +490,9 @@ fn detail_header(ui: &mut Ui, f: &FundView) {
         None => match f.stored_estimate() {
             Some(p) => {
                 ui.horizontal(|ui| {
-                    ui.label(signed(p.base_return, 2).size(32.0).strong().color(MUTED));
+                    ui.label(
+                        crate::theme::semibold(signed(p.base_return, 2).size(crate::theme::HEADLINE)).color(MUTED),
+                    );
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new(format!(

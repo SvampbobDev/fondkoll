@@ -20,7 +20,8 @@ use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow, daily_currency_key};
 
-use crate::ui::{GREEN, MUTED, RED, local, local_ts, pct, signed};
+use crate::theme::{GREEN, MUTED, RED};
+use crate::ui::{local, local_ts, pct, signed};
 
 /// Ranges offered for the chart.
 const RANGES: [Period; 8] = [

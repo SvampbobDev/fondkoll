@@ -5,7 +5,8 @@ use eframe::egui::{self, RichText, Ui};
 use fondkoll_core::SignalStatus;
 use fondkoll_engine::{EstimateView, FundView, HoldingView};
 
-use crate::ui::{AMBER, MUTED, signed, status_text, truncate};
+use crate::theme::{AMBER, MUTED};
+use crate::ui::{signed, status_text, truncate};
 
 /// Statuses in the order the filter lists them.
 const STATUSES: [SignalStatus; 7] = [

@@ -4,7 +4,8 @@
 use eframe::egui::{self, RichText, Ui};
 use fondkoll_engine::SourceHealth;
 
-use crate::ui::{AMBER, GREEN, MUTED, RED, ago, truncate};
+use crate::theme::{AMBER, GREEN, MUTED, RED};
+use crate::ui::{ago, truncate};
 
 /// The status bar button: plain while every source answers, amber with a
 /// count when some are failing.

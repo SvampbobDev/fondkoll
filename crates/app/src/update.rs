@@ -4,7 +4,8 @@ use eframe::egui::{self, RichText, Ui};
 use fondkoll_data::update::Release;
 use fondkoll_engine::{UpdateState, Updater};
 
-use crate::ui::{AMBER, GREEN, MUTED, RED, local};
+use crate::theme::{AMBER, GREEN, MUTED, RED};
+use crate::ui::local;
 
 /// The notice shown while there is something to act on.
 pub(crate) fn notice(ui: &mut Ui, updater: &Updater) {
