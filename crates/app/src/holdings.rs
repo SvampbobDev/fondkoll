@@ -5,8 +5,9 @@ use eframe::egui::{self, RichText, Ui};
 use fondkoll_core::SignalStatus;
 use fondkoll_engine::{EstimateView, FundView, HoldingView};
 
+use crate::locale::share;
 use crate::theme::{AMBER, MUTED};
-use crate::ui::{signed, status_text, truncate};
+use crate::ui::{signed, status_name, status_text, truncate};
 
 /// Statuses in the order the filter lists them.
 const STATUSES: [SignalStatus; 7] = [
@@ -29,11 +30,11 @@ pub(crate) enum Show {
 }
 
 impl Show {
-    fn label(self) -> String {
+    fn name(self) -> String {
         match self {
-            Show::All => "All signals".into(),
-            Show::Attention => "Stale or untracked".into(),
-            Show::Status(s) => capitalize(s.label()),
+            Show::All => t!("owns-show-all"),
+            Show::Attention => t!("owns-show-attention"),
+            Show::Status(s) => status_name(s),
         }
     }
 
@@ -67,7 +68,7 @@ pub struct HoldingsTable {
 impl HoldingsTable {
     pub fn show(&mut self, ui: &mut Ui, f: &FundView) {
         let Some(e) = &f.estimate else {
-            ui.label(RichText::new("No estimate yet: holdings appear with the first one.").color(MUTED));
+            ui.label(RichText::new(t!("owns-no-estimate")).color(MUTED));
             return;
         };
         self.controls(ui, e);
@@ -75,12 +76,11 @@ impl HoldingsTable {
         let shown = rows(&e.holdings, &self.filter, self.show, self.sort, self.ascending);
         let weight: f64 = shown.iter().map(|h| h.weight).sum();
         ui.label(
-            RichText::new(format!(
-                "{} of {} holdings, {:.1}% of the fund. Price and FX are moves since the last NAV; \
-                 the contribution is before tuning.",
-                shown.len(),
-                e.holdings.len(),
-                weight * 100.0
+            RichText::new(t!(
+                "owns-summary",
+                shown = shown.len(),
+                total = e.holdings.len(),
+                share = share(weight, 1)
             ))
             .small()
             .color(MUTED),
@@ -93,7 +93,7 @@ impl HoldingsTable {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Filter by name, symbol or ISIN")
+                    .hint_text(t!("owns-filter-hint"))
                     .desired_width(240.0),
             );
             let weight_of = |show: Show| -> f64 {
@@ -103,7 +103,7 @@ impl HoldingsTable {
                     .map(|h| h.weight)
                     .sum()
             };
-            let choice = |show: Show| format!("{} ({:.1}%)", show.label(), weight_of(show) * 100.0);
+            let choice = |show: Show| format!("{} ({})", show.name(), share(weight_of(show), 1));
             egui::ComboBox::from_id_salt("holdings_show")
                 .selected_text(choice(self.show))
                 .width(200.0)
@@ -120,7 +120,7 @@ impl HoldingsTable {
                         }
                     }
                 });
-            if (!self.filter.is_empty() || self.show != Show::All) && ui.button("Clear").clicked() {
+            if (!self.filter.is_empty() || self.show != Show::All) && ui.button(t!("owns-clear")).clicked() {
                 self.filter.clear();
                 self.show = Show::All;
             }
@@ -132,14 +132,14 @@ impl HoldingsTable {
             .striped(true)
             .spacing([12.0, 3.0])
             .show(ui, |ui| {
-                self.header(ui, "Holding", Some(Column::Name));
-                self.header(ui, "Symbol", None);
-                self.header(ui, "Ccy", None);
-                self.header(ui, "Weight", Some(Column::Weight));
-                self.header(ui, "Price", Some(Column::Price));
-                self.header(ui, "FX", None);
-                self.header(ui, "Contrib.", Some(Column::Contribution));
-                self.header(ui, "Signal", Some(Column::Signal));
+                self.header(ui, &t!("owns-col-name"), Some(Column::Name));
+                self.header(ui, &t!("owns-col-symbol"), None);
+                self.header(ui, &t!("owns-col-trades-in"), None);
+                self.header(ui, &t!("today-col-share"), Some(Column::Weight));
+                self.header(ui, &t!("today-col-price"), Some(Column::Price));
+                self.header(ui, &t!("today-col-currency"), None);
+                self.header(ui, &t!("today-col-effect"), Some(Column::Contribution));
+                self.header(ui, &t!("today-price-source"), Some(Column::Signal));
                 ui.end_row();
                 for h in shown {
                     let name = ui.label(truncate(&h.name, 40));
@@ -148,7 +148,8 @@ impl HoldingsTable {
                         hover.push_str(&format!("\n{id}"));
                     }
                     if let Some(c) = h.country {
-                        hover.push_str(&format!("\nCountry: {c}"));
+                        hover.push('\n');
+                        hover.push_str(&t!("owns-country", country = c.to_string()));
                     }
                     name.on_hover_text(hover);
                     match &h.symbol {
@@ -156,7 +157,7 @@ impl HoldingsTable {
                         None => ui.label(RichText::new("–").color(MUTED)),
                     };
                     ui.label(h.currency.map_or_else(String::new, |c| c.to_string()));
-                    ui.label(format!("{:.2}%", h.weight * 100.0));
+                    ui.label(share(h.weight, 2));
                     if has_price(h.status) {
                         ui.label(signed(h.price_return, 2));
                     } else {
@@ -186,7 +187,7 @@ impl HoldingsTable {
             .color(if self.sort == column { AMBER } else { MUTED });
         if ui
             .add(egui::Label::new(label).sense(egui::Sense::click()))
-            .on_hover_text("Sort")
+            .on_hover_text(t!("owns-sort"))
             .clicked()
         {
             if self.sort == column {
@@ -243,23 +244,16 @@ fn has_price(s: SignalStatus) -> bool {
     )
 }
 
-fn explain(s: SignalStatus) -> &'static str {
+fn explain(s: SignalStatus) -> String {
     match s {
-        SignalStatus::Live => "Priced from its own listing",
-        SignalStatus::AltListing => "Priced from another listing (ADR or secondary exchange), FX-converted",
-        SignalStatus::Proxy => "Its market is closed: moved with a country proxy",
-        SignalStatus::Cash => "Cash: only FX moves",
-        SignalStatus::Closed => "Its market has not opened since the last NAV: price unchanged",
-        SignalStatus::Stale => "Its market has traded, but there is no newer price: assumed unchanged",
-        SignalStatus::Untracked => "No listing found: modelled with the rest of the fund",
+        SignalStatus::Live => t!("owns-explain-live"),
+        SignalStatus::AltListing => t!("owns-explain-alt-listing"),
+        SignalStatus::Proxy => t!("owns-explain-proxy"),
+        SignalStatus::Cash => t!("owns-explain-cash"),
+        SignalStatus::Closed => t!("owns-explain-closed"),
+        SignalStatus::Stale => t!("owns-explain-stale"),
+        SignalStatus::Untracked => t!("owns-explain-untracked"),
     }
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

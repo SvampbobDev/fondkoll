@@ -20,7 +20,7 @@ use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow, daily_currency_key};
 
-use crate::locale::{self, local, pct};
+use crate::locale::{self, pct, share};
 use crate::theme::{GREEN, MUTED, RED};
 use crate::ui::signed;
 
@@ -147,7 +147,7 @@ impl HistoryView {
             self.curves.clear();
         }
         if let Err(e) = self.ensure_reader(db_path) {
-            ui.label(RichText::new(format!("History is not available yet: {e}")).color(MUTED));
+            ui.label(RichText::new(t!("history-unavailable", error = e)).color(MUTED));
             return;
         }
 
@@ -185,17 +185,14 @@ impl HistoryView {
         }
         if lines[0].series.len() < 2 {
             ui.add_space(8.0);
-            ui.label(RichText::new("No NAV history stored for this fund yet.").color(MUTED));
+            ui.label(RichText::new(t!("history-no-prices")).color(MUTED));
         } else {
             self.chart(ui, f.isin, &lines);
             if !no_prices.is_empty() {
                 ui.label(
-                    RichText::new(format!(
-                        "No daily prices stored yet for {}. They are fetched in the background.",
-                        no_prices.join(", ")
-                    ))
-                    .small()
-                    .color(MUTED),
+                    RichText::new(t!("history-no-bench-prices", symbols = no_prices.join(", ")))
+                        .small()
+                        .color(MUTED),
                 );
             }
             ui.add_space(8.0);
@@ -212,8 +209,8 @@ impl HistoryView {
     fn export(&mut self, ui: &mut Ui, snap: &Snapshot, db_dir: &std::path::Path) {
         ui.horizontal(|ui| {
             if ui
-                .button("Export CSV…")
-                .on_hover_text("NAV history, intraday estimates and final estimates of all funds, as three CSV files")
+                .button(t!("history-export"))
+                .on_hover_text(t!("history-export-hover"))
                 .clicked()
             {
                 let parent = dirs::download_dir().unwrap_or_else(|| db_dir.to_path_buf());
@@ -222,9 +219,12 @@ impl HistoryView {
                 self.exported = Some(
                     export_csv(self.store(), &funds, &dir)
                         .map(|s| {
-                            let note = format!(
-                                "{} NAVs, {} intraday estimates and {} finals",
-                                s.navs, s.intraday, s.finals
+                            let note = t!(
+                                "history-exported",
+                                navs = s.navs,
+                                intraday = s.intraday,
+                                finals = s.finals,
+                                path = dir.display().to_string()
                             );
                             (dir, note)
                         })
@@ -233,18 +233,14 @@ impl HistoryView {
             }
             match &self.exported {
                 Some(Ok((dir, note))) => {
-                    ui.label(
-                        RichText::new(format!("{note} written to {}", dir.display()))
-                            .small()
-                            .color(MUTED),
-                    );
+                    ui.label(RichText::new(note).small().color(MUTED));
                     #[cfg(windows)]
-                    if ui.small_button("Open folder").clicked() {
+                    if ui.small_button(t!("history-open-folder")).clicked() {
                         let _ = std::process::Command::new("explorer").arg(dir).spawn();
                     }
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(format!("Export failed: {e}")).small().color(RED));
+                    ui.label(RichText::new(t!("history-export-failed", error = e)).small().color(RED));
                 }
                 None => {}
             }
@@ -399,19 +395,19 @@ impl HistoryView {
     fn range_and_compare(&mut self, ui: &mut Ui, snap: &Snapshot, f: &FundView) {
         ui.horizontal_wrapped(|ui| {
             for r in RANGES {
-                ui.selectable_value(&mut self.range, r, r.label());
+                ui.selectable_value(&mut self.range, r, period_name(r));
             }
             if snap.funds.iter().any(|x| x.nav_currency != x.base_currency) || !self.benchmarks.is_empty() {
                 ui.separator();
-                ui.selectable_value(&mut self.in_base, false, "NAV currency")
-                    .on_hover_text("Each fund in the currency its NAV is published in");
+                ui.selectable_value(&mut self.in_base, false, t!("history-fund-currency"))
+                    .on_hover_text(t!("history-fund-currency-hover"));
                 ui.selectable_value(&mut self.in_base, true, f.base_currency.to_string())
-                    .on_hover_text("Every fund converted at each day's exchange rate, so funds in different currencies compare fairly");
+                    .on_hover_text(t!("history-base-currency-hover"));
             }
             let others: Vec<&FundView> = snap.funds.iter().filter(|x| x.isin != f.isin).collect();
             if !others.is_empty() {
                 ui.separator();
-                ui.label(RichText::new("Compare").color(MUTED));
+                ui.label(RichText::new(t!("history-compare")).color(MUTED));
                 for x in others {
                     let on = self.compare.contains(&x.isin);
                     if ui.selectable_label(on, &x.name).clicked() {
@@ -427,9 +423,8 @@ impl HistoryView {
         let choices = Self::benchmark_choices(snap, f);
         if !choices.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Benchmark").color(MUTED)).on_hover_text(
-                    "The fund's proxies and the benchmarks set in Settings → General, from daily closing prices",
-                );
+                ui.label(RichText::new(t!("history-benchmark")).color(MUTED))
+                    .on_hover_text(t!("history-benchmark-hover"));
                 for s in choices {
                     let on = self.benchmarks.contains(&s);
                     if ui.selectable_label(on, &s).clicked() {
@@ -472,7 +467,7 @@ impl HistoryView {
             .allow_drag(false)
             .include_y(0.0)
             .x_axis_formatter(|mark, _| x_day(mark.value).map_or(String::new(), |d| d.format("%Y-%m-%d").to_string()))
-            .y_axis_formatter(|mark, _| format!("{:+.0}%", mark.value))
+            .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 0))
             .label_formatter(|pos| {
                 let (name, p) = match pos {
                     HoverPosition::NearDataPoint {
@@ -480,8 +475,8 @@ impl HistoryView {
                     } => (*plot_name, position),
                     HoverPosition::Elsewhere { position } => ("", position),
                 };
-                let day = x_day(p.x).map_or(String::new(), |d| d.format("%a %Y-%m-%d").to_string());
-                Some(format!("{name}\n{day}\n{:+.2}%", p.y))
+                let day = x_day(p.x).map_or(String::new(), locale::long_date);
+                Some(format!("{name}\n{day}\n{}", pct(p.y / 100.0, 2)))
             })
             .show(ui, |p| {
                 p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
@@ -496,31 +491,25 @@ impl HistoryView {
                     });
                 }
             });
-        let currency = if self.in_base {
-            format!("in {}", shown[0].currency.map_or_else(String::new, |c| c.to_string()))
+        let date = locale::long_date(start);
+        let change = if self.in_base {
+            t!(
+                "history-change-in",
+                date = date,
+                currency = shown[0].currency.map_or_else(String::new, |c| c.to_string())
+            )
+        } else if shown.iter().any(|x| x.benchmark) {
+            t!("history-change-own-bench", date = date)
         } else {
-            if shown.iter().any(|x| x.benchmark) {
-                "in each fund's NAV currency and each benchmark's own currency".to_owned()
-            } else {
-                "in each fund's NAV currency".to_owned()
-            }
+            t!("history-change-own", date = date)
         };
-        ui.label(
-            RichText::new(format!(
-                "Change since {start} {currency}. Data from the NAV sources; dividends paid out are not added back."
-            ))
-            .small()
-            .color(MUTED),
-        );
+        ui.label(RichText::new(change).small().color(MUTED));
         let missing: Vec<&str> = shown.iter().filter(|x| x.no_fx).map(|x| x.name.as_str()).collect();
         if !missing.is_empty() {
             ui.label(
-                RichText::new(format!(
-                    "No exchange-rate history stored yet for {}: shown in its NAV currency. It is fetched in the background.",
-                    missing.join(", ")
-                ))
-                .small()
-                .color(MUTED),
+                RichText::new(t!("history-no-fx", names = missing.join(", ")))
+                    .small()
+                    .color(MUTED),
             );
         }
     }
@@ -534,16 +523,24 @@ impl HistoryView {
                 ui.label("");
                 for c in COLUMNS {
                     let head = match c {
-                        Period::Years(y) if y > 1 => format!("{y}Y p.a."),
-                        c => c.label(),
+                        Period::Years(y) if y > 1 => t!("history-period-years-pa", n = y),
+                        c => period_name(c),
                     };
                     ui.label(RichText::new(head).small().color(MUTED));
                 }
-                let range = self.range.label();
-                ui.label(RichText::new(format!("Volatility {range}")).small().color(MUTED))
-                    .on_hover_text("Standard deviation of returns over the chart's range, annualised");
-                ui.label(RichText::new(format!("Max drawdown {range}")).small().color(MUTED))
-                    .on_hover_text("Largest fall from a peak within the chart's range");
+                let range = period_name(self.range);
+                ui.label(
+                    RichText::new(t!("history-volatility", range = range.as_str()))
+                        .small()
+                        .color(MUTED),
+                )
+                .on_hover_text(t!("history-volatility-hover"));
+                ui.label(
+                    RichText::new(t!("history-drawdown", range = range.as_str()))
+                        .small()
+                        .color(MUTED),
+                )
+                .on_hover_text(t!("history-drawdown-hover"));
                 ui.end_row();
 
                 for (k, x) in shown.iter().enumerate() {
@@ -556,15 +553,23 @@ impl HistoryView {
                                     Period::Years(y) if y > 1 => r.annualised.unwrap_or(r.total),
                                     _ => r.total,
                                 };
-                                let mut hover = format!("{} from {} to {}", pct(r.total, 2), r.from, r.to);
-                                if let Some(a) = r.annualised {
-                                    hover.push_str(&format!(" · {} per year", pct(a, 2)));
-                                }
+                                let (total, from, to) =
+                                    (pct(r.total, 2), locale::long_date(r.from), locale::long_date(r.to));
+                                let hover = match r.annualised {
+                                    Some(a) => t!(
+                                        "history-return-hover-annual",
+                                        total = total,
+                                        from = from,
+                                        to = to,
+                                        annual = pct(a, 2)
+                                    ),
+                                    None => t!("history-return-hover", total = total, from = from, to = to),
+                                };
                                 ui.label(signed(shown, 2)).on_hover_text(hover);
                             }
                             None => {
                                 ui.label(RichText::new("–").color(MUTED))
-                                    .on_hover_text("The stored history does not reach back this far");
+                                    .on_hover_text(t!("history-too-short"));
                             }
                         }
                     }
@@ -580,11 +585,12 @@ impl HistoryView {
                     };
                     match series::stats(&in_range) {
                         Some(st) => {
-                            ui.label(st.volatility.map_or("–".into(), |v| format!("{:.1}%", v * 100.0)));
-                            ui.label(
-                                RichText::new(format!("{:.1}%", st.max_drawdown * 100.0))
-                                    .color(if st.max_drawdown < 0.0 { RED } else { MUTED }),
-                            );
+                            ui.label(st.volatility.map_or("–".into(), |v| share(v, 1)));
+                            ui.label(RichText::new(pct(st.max_drawdown, 1)).color(if st.max_drawdown < 0.0 {
+                                RED
+                            } else {
+                                MUTED
+                            }));
                         }
                         None => {
                             ui.label("–");
@@ -598,15 +604,15 @@ impl HistoryView {
 
     /// A past day's intraday estimates against the NAV that was published.
     fn past_days(&mut self, ui: &mut Ui, f: &FundView) {
-        ui.label(RichText::new("Past days").strong());
+        ui.label(RichText::new(t!("history-past-days")).strong());
         let Some(acc) = &f.accuracy else {
-            ui.label(RichText::new("No past valuation days recorded yet.").color(MUTED));
+            ui.label(RichText::new(t!("history-no-past-days")).color(MUTED));
             return;
         };
         // Newest first.
         let days: Vec<(usize, &ValuationWindow)> = acc.windows.iter().enumerate().rev().collect();
         let Some(&(_, newest)) = days.first() else {
-            ui.label(RichText::new("No past valuation days recorded yet.").color(MUTED));
+            ui.label(RichText::new(t!("history-no-past-days")).color(MUTED));
             return;
         };
         let selected = *self.day.entry(f.isin).or_insert(newest.nav_date);
@@ -657,36 +663,36 @@ impl HistoryView {
         let curve = &self.curves[&key];
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "{} to {}",
-                local(w.start, "%a %d %b %H:%M"),
-                local(w.end, "%a %d %b %H:%M")
+            ui.label(t!(
+                "history-window",
+                start = locale::day_time(w.start),
+                end = locale::day_time(w.end)
             ));
             ui.label(RichText::new("·").color(MUTED));
-            ui.label("Estimate at valuation");
+            ui.label(t!("history-estimate-at-valuation"));
             ui.label(signed(fin.estimated, 2));
             ui.label(RichText::new("·").color(MUTED));
             match fin.actual {
                 Some(a) => {
-                    ui.label("published NAV");
+                    ui.label(t!("history-official-price"));
                     ui.label(signed(a, 2));
                     ui.label(RichText::new("·").color(MUTED));
-                    ui.label(format!("error {:+.2} pp", (fin.estimated - a) * 100.0));
+                    ui.label(t!("history-difference", difference = pct(fin.estimated - a, 2)));
                 }
                 None if fin.no_nav => {
-                    ui.label(RichText::new("no NAV published; counted in the next day").color(MUTED));
+                    ui.label(RichText::new(t!("history-none-published")).color(MUTED));
                 }
                 None => {
-                    ui.label(RichText::new("NAV not published yet").color(MUTED));
+                    ui.label(RichText::new(t!("history-not-yet")).color(MUTED));
                 }
             }
             if fin.replayed {
-                ui.label(RichText::new("· replayed from price history").color(MUTED));
+                ui.label(RichText::new(t!("history-replayed")).color(MUTED));
             }
         });
 
         if curve.is_empty() {
-            ui.label(RichText::new("No intraday estimates stored for this day.").color(MUTED));
+            ui.label(RichText::new(t!("history-no-intraday")).color(MUTED));
             return;
         }
         let pts: Vec<[f64; 2]> = curve
@@ -694,6 +700,9 @@ impl HistoryView {
             .map(|p| [p.ts.timestamp() as f64, p.nav_return * 100.0])
             .collect();
         let color = if fin.estimated < 0.0 { RED } else { GREEN };
+        let estimate_name = t!("today-estimate", currency = f.nav_currency.to_string());
+        let final_name = t!("history-final-estimate");
+        let official_name = t!("accuracy-official-price");
         Plot::new(("past_day_chart", f.isin.to_string()))
             .height(220.0)
             .legend(Legend::default())
@@ -704,30 +713,34 @@ impl HistoryView {
             .include_x(w.start.timestamp() as f64)
             .include_x(w.end.timestamp() as f64)
             .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
-            .y_axis_formatter(|mark, _| format!("{:+.2}%", mark.value))
+            .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 2))
             .label_formatter(|pos| {
                 let p = match pos {
                     HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
                 };
-                Some(format!("{}\n{:+.2}%", locale::day_time_ts(p.x), p.y))
+                Some(format!("{}\n{}", locale::day_time_ts(p.x), pct(p.y / 100.0, 2)))
             })
             .show(ui, |p| {
                 p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
                 p.line(
-                    Line::new(format!("Estimate ({})", f.nav_currency), PlotPoints::from(pts))
+                    Line::new(estimate_name.as_str(), PlotPoints::from(pts))
                         .color(color)
                         .width(2.0),
                 );
                 p.points(
                     Points::new(
-                        "Final estimate",
+                        final_name.as_str(),
                         vec![[w.end.timestamp() as f64, fin.estimated * 100.0]],
                     )
                     .radius(4.0)
                     .color(color),
                 );
                 if let Some(a) = fin.actual {
-                    p.hline(HLine::new("Published NAV", a * 100.0).color(Color32::WHITE).width(1.0));
+                    p.hline(
+                        HLine::new(official_name.as_str(), a * 100.0)
+                            .color(Color32::WHITE)
+                            .width(1.0),
+                    );
                 }
             });
     }
@@ -742,5 +755,17 @@ fn x_day(x: f64) -> Option<NaiveDate> {
 }
 
 fn day_label(d: NaiveDate) -> String {
-    d.format("%a %d %b %Y").to_string()
+    locale::long_date(d)
+}
+
+/// A period's short name, as on the range buttons and table columns.
+fn period_name(p: Period) -> String {
+    match p {
+        Period::Day => t!("history-period-day"),
+        Period::Week => t!("history-period-week"),
+        Period::Months(m) => t!("history-period-months", n = m),
+        Period::YearToDate => t!("history-period-ytd"),
+        Period::Years(y) => t!("history-period-years", n = y),
+        Period::Max => t!("history-period-max"),
+    }
 }
