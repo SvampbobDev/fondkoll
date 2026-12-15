@@ -29,7 +29,8 @@ Every change should end with fmt, clippy `-D warnings` and the workspace tests p
 `FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Releases are made on GitHub (Releases → Draft a new release, tag `vX.Y.Z`, publish);
 `.github/workflows/release.yml` builds the tag and attaches the program, and the app's update check finds it
 (`docs/ARCHITECTURE.md`, Updates). Release builds use the Windows GUI subsystem, so
-stdout is not visible; use `--once` for console output.
+stdout is not visible; use `--once` for console output. The window app also logs to `<data_dir>/logs`.
+`.github/workflows/ci.yml` runs the three checks on every push; `live.yml` runs the live tests weekly.
 
 ## Rules that are easy to break
 

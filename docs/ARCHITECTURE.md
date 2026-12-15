@@ -56,6 +56,10 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   (on `windows-latest`) then sets the workspace version from the tag, runs fmt/clippy/tests, builds, and attaches
   the exe and its `.sha256`. Until the exe is attached the app ignores the release; it always ignores
   pre-releases. `version` in `Cargo.toml` is only what local builds report.
+* Checks: `.github/workflows/ci.yml` runs fmt, clippy and the tests on every push to `master` and every pull request
+  (website and Markdown-only changes skipped). `.github/workflows/live.yml` runs the `#[ignore]`d live source tests
+  every Monday, one at a time, and can be run by hand; the SEC test needs a `FONDKOLL_SEC_UA` repository secret and
+  skips without one.
 
 ## One engine step
 
@@ -66,6 +70,7 @@ accuracy) and `valuation.rs` (testing valuation points). `engine.rs` keeps the `
 
 | Phase | What it does | Main helpers |
 |---|---|---|
+| `show_stored` | First step only, before any network call: loads each fund's last NAV, accuracy history and tested valuation points from the store and publishes, so the window shows the stored curve's last point (`FundView::stored_estimate`) until a live estimate replaces it. | `update_accuracy`, `load_valuation_fits` |
 | `ensure_holdings` | Loads holdings from the store or the fund's holdings chain; re-checks daily. Funds-of-funds are looked through (depth `LOOK_THROUGH_DEPTH`). | `data::chain::HoldingsChain`, `FundState::set_snapshot` |
 | `resolve_some` | Maps holdings (ISIN/CUSIP/…) to Yahoo symbols, largest weight first, a chunk per step. Results cached in `resolutions`. | `data::resolve`, `FundState::resolve_next` |
 | `update_navs` | Fetches official NAVs (`NAV_HISTORY_DAYS`) via the fund's NAV chain. | `data::nav::NavChain` |
@@ -190,7 +195,9 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
 * `app/src/sources.rs`: the Sources window (status bar button): per source and role, calls, failures, last answer
   and last failure, from `EngineStatus::sources`.
-* `app/src/main.rs`: argument parsing, config loading, logging (`FONDKOLL_LOG`), `--once`, `--export <folder>`.
+* `app/src/main.rs`: argument parsing, config loading, `--once`, `--export <folder>`.
+* `app/src/logging.rs`: logging to stderr (`FONDKOLL_LOG`, default `info`) and, for the window app, a daily file in
+  `<data_dir>/logs` (about a week kept), panics included; `open_folder` for the Sources window's button.
 
 ## Recipes
 

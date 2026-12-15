@@ -4,27 +4,7 @@ Planned work in the order it should be done, most valuable for its effort first.
 goes (see [ARCHITECTURE.md](ARCHITECTURE.md)). Effort: **S** about a session, **M** a few sessions, **L** a stage of
 its own.
 
-## 1. Now: quick wins
-
-* **CI on every push — S.** fmt, clippy and the tests run only when a release is built (`release.yml`), so a broken
-  `master` shows up on release day. Add a workflow on push and pull request that runs the three checks every change
-  must pass (`cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`) on `windows-latest`.
-* **Weekly live source check — S.** Yahoo and Avanza are unofficial endpoints and the app's biggest outside risk; the
-  six live tests (`#[ignore]`, e.g. `cargo test -p fondkoll-data live_yahoo -- --ignored`) are only run by hand. Run
-  them on a weekly schedule in GitHub Actions, so a changed response format is found before users see missing data.
-  Keep it to a handful of requests.
-* **A log file — S.** Release builds use the Windows GUI subsystem and log only to stderr (`init_logging` in
-  `app/src/main.rs`), so nothing is left to look at when something goes wrong for a user. Also write a rolling
-  daily log to `<data_dir>/logs` (`tracing-appender`, a week kept), and add an "Open log folder" button to the
-  Sources window. No secrets reach the log already (`Secret`, `http::redact_url`); keep it that way.
-* **Show stored data at once — S.** At start the window stays empty until the first update has fetched NAVs, prices
-  and bars: measured at 34 s before any estimate appeared, with the Accuracy tab saying "No final estimates yet"
-  although 63 days were stored. Everything it then shows is already in the database. Before the first network call,
-  load each fund's finals and tuning, last NAV, latest stored estimate and today's curve, publish that snapshot
-  marked as from the last update, and let the first update replace it. `Engine::new`/`step`
-  (`engine/src/engine.rs`), `update_accuracy` (`engine/src/engine/finals.rs`).
-
-## 2. Next: an installable app
+## 1. Next: an installable app
 
 The installer and the config's location depend on each other, so they are one piece of work.
 
@@ -47,7 +27,7 @@ The installer and the config's location depend on each other, so they are one pi
 
   `data/src/config.rs`, `data/src/config_doc.rs`, `config/fondkoll.example.toml`.
 
-## 3. Then: features
+## 2. Then: features
 
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
   and a portfolio total. New `[[fund]] units` setting, a column in the overview and a total row. Before the UI work
@@ -62,7 +42,7 @@ The installer and the config's location depend on each other, so they are one pi
 
   Mostly `app/src/ui.rs` and `app/src/settings.rs`; update `docs/USER_GUIDE.md` and the website screenshot.
 
-## 4. Measure before building
+## 3. Measure before building
 
 The estimates already track the NAVs closely on equity funds (a tracking error of about 0.3–0.5% on the test funds).
 These items are only worth building if a measurement shows they help.
@@ -75,7 +55,7 @@ These items are only worth building if a measurement shows they help.
   them untracked. Filings rarely carry the duration this needs. First check how much untracked bond weight the
   configured funds actually have.
 
-## 5. When needed
+## 4. When needed
 
 * **Fix mappings from the UI — M.** From the Holdings tab, set a ticker override or alternative listing for a
   holding, written into `fondkoll.toml` through `ConfigDocument::set_mapping`. Today it takes a trip to Settings →
@@ -90,6 +70,11 @@ These items are only worth building if a measurement shows they help.
 
 ## Done
 
+* Stored data at once: before the first network call the window shows each fund's last stored estimate (marked as
+  such), last NAV, accuracy history and tested valuation points, within a few seconds instead of about 34.
+* A log file: the window app also logs to `<data_dir>/logs`, one file a day, a week kept; Sources → Open log folder.
+* Weekly live source check: `live.yml` runs the live tests against the real sources every Monday.
+* CI on every push: `ci.yml` runs fmt, clippy and the tests on pushes and pull requests.
 * Valuation point found automatically: weekly, each fund's past days are replayed at candidate valuation points and
   FX fixings and scored (R²) against the NAVs; the Accuracy tab suggests a clearly better one and applies it. A
   changed valuation point deletes the fund's old estimates so they are replayed.

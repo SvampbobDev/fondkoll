@@ -58,6 +58,9 @@ cargo test --workspace
 Publish a release on GitHub with a tag like `v0.2.0`. The [Release workflow](.github/workflows/release.yml) builds that
 version, runs the tests and attaches the program to the release. Installed copies then offer the update.
 
+Every push and pull request is checked by the [CI workflow](.github/workflows/ci.yml), and the
+[Live sources workflow](.github/workflows/live.yml) tests the data sources every Monday.
+
 The website is plain HTML and CSS in [site/](site/). The [Pages workflow](.github/workflows/pages.yml) publishes it
 whenever it changes on `master`.
 

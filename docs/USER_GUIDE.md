@@ -51,8 +51,9 @@ third time to go back to the order set in Settings.
 | **Holdings** | Where the holdings came from and their date, e.g. *fi_se 2026-09-30*. *none* means no holdings were found and the fund is estimated from the proxy model. |
 | **Updated** | Time of the latest estimate. |
 
-A dash (**–**) instead of an estimate means there is no estimate yet; hover over it for the reason, often
-*waiting for data…* right after start.
+Right after start, the funds show their last stored estimate in grey until the first update has fetched new prices,
+usually within half a minute; hover over one for when it is from. A dash (**–**) instead of an estimate means there
+is no estimate yet; hover over it for the reason, often *waiting for data…*.
 
 ## Fund detail
 
@@ -265,6 +266,10 @@ started.
 | **Last failure** | When and why it last failed. Hover for the whole message. |
 
 "Not covered" and "not found" count as answers: a source that does not have a particular fund is working normally.
+
+**Open log folder** opens the folder with the app's log files, one a day, the last week kept. They record what the
+app fetched and what went wrong, and are the place to look, or to send along, when something does not work. They
+contain no API keys.
 
 ## Settings
 
