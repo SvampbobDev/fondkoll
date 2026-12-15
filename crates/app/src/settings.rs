@@ -900,6 +900,8 @@ fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
 
 /// Show the file in the system's file manager.
 fn reveal(path: &std::path::Path) {
+    // Explorer ignores a path written with `/` and opens Documents instead.
+    let path = &std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let result = if cfg!(windows) {
         std::process::Command::new("explorer")
             .arg(format!("/select,{}", path.display()))

@@ -15,6 +15,8 @@ repository = "https://github.com/SvampbobDev/fondkoll"
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui_plot = "0.39.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# The daily log file in <data_dir>/logs.
+tracing-appender = "0.2.6"
 dirs = "7.0.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 fondkoll-core = { path = "crates/core" }

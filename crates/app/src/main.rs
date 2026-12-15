@@ -8,6 +8,7 @@
 
 mod history;
 mod holdings;
+mod logging;
 mod lookup;
 mod settings;
 mod sources;
@@ -71,17 +72,7 @@ fn load_config(explicit: Option<&std::path::Path>) -> Result<(Config, String), S
     }
 }
 
-fn init_logging() {
-    use tracing_subscriber::EnvFilter;
-    let filter = EnvFilter::try_from_env("FONDKOLL_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .try_init();
-}
-
 fn main() -> ExitCode {
-    init_logging();
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -97,11 +88,14 @@ fn main() -> ExitCode {
         }
     };
     if args.once {
+        logging::init(None);
         return run_once(cfg);
     }
     if let Some(dir) = &args.export {
+        logging::init(None);
         return run_export(&cfg, dir);
     }
+    logging::init(Some(&cfg.data_dir().join("logs")));
     match ui::run(cfg, note) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

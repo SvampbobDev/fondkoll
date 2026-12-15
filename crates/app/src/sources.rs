@@ -30,6 +30,14 @@ pub fn window(ctx: &egui::Context, sources: &[SourceHealth], open: &mut bool) {
         .resizable(true)
         .default_width(760.0)
         .show(ctx, |ui| {
+            if let Some(dir) = crate::logging::dir()
+                && ui
+                    .button("Open log folder")
+                    .on_hover_text(format!("Everything the app did, one file a day: {}", dir.display()))
+                    .clicked()
+            {
+                crate::logging::open_folder(dir);
+            }
             if sources.is_empty() {
                 ui.label(RichText::new("No source has been asked yet.").color(MUTED));
                 return;
