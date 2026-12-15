@@ -119,3 +119,56 @@ update-check-failed = Update check failed: { $error }
 update-click-to-retry = Click to try again.
 update-click-to-check = Click to check for updates
 update-no-notes = No release notes
+
+## Fund header (header.rs)
+
+how-title = How is this worked out?
+header-hedged = Currency-hedged
+header-no-estimate = No estimate yet
+header-since = { $day ->
+    [today] today's official price
+    [yesterday] yesterday's official price
+    [mon] Monday's official price
+    [tue] Tuesday's official price
+    [wed] Wednesday's official price
+    [thu] Thursday's official price
+    [fri] Friday's official price
+    [sat] Saturday's official price
+    [sun] Sunday's official price
+   *[date] the official price of { $date }
+}
+header-up = Up since { $since }.
+header-down = Down since { $since }.
+header-unchanged = Unchanged since { $since }.
+header-error = On most days the official price ends up within { $error } of this.
+header-valuation-today = Today's official price is set at { $time } and usually comes out in the evening.
+header-valuation-later = The next official price is set on { $day } at { $time } and usually comes out that evening.
+header-fx = In { $currency }: { $change }; the exchange rate adds { $fx }.
+header-last-price = Last official price: { $price } { $currency } on { $date } ({ $change }).
+header-last-price-no-change = Last official price: { $price } { $currency } on { $date }.
+header-measured-from = Measured from { $time }, when the last official price was set.
+header-estimate-for = An estimate of the official price (NAV) set { $time }.
+header-updated-at = Updated at { $time }.
+header-coverage = Priced live: { $share } of the fund (coverage).
+header-score = Confidence score { $score }, from 0 to 1.
+header-typical-error = Typical error ±{ $error }: the recent error of final estimates against the official prices, scaled by how complete today's data is.
+header-tracking-error = Tracking error ±{ $error }: the recent root-mean-square error of final estimates against the official prices.
+header-holdings = Holdings: { $kind } ({ $source }) as of { $date } · { $positions ->
+    [one] 1 position
+   *[other] { $positions } positions
+} · { $disclosed } disclosed · { $mapped } matched to market symbols
+header-holdings-pending = { " · " }{ $n } still to look up
+header-kind-regulatory = regulatory filing
+header-kind-issuer = fund company file
+header-kind-aggregator = broker data
+header-kind-manual = your own file
+header-kind-proxy = index model
+header-exact-price = Last official price exactly: { $price } { $currency } on { $date }, from { $source }.
+header-exact-price-no-source = Last official price exactly: { $price } { $currency } on { $date }.
+header-model = Index model: { $terms } · R² { $r2 } over { $days ->
+    [one] 1 day
+   *[other] { $days } days
+} · { $used }
+header-model-used = used for the estimated part
+header-model-weak = fit too weak to use
+header-isin = ISIN { $isin }

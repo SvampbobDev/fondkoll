@@ -119,3 +119,56 @@ update-check-failed = Sökningen efter uppdateringar misslyckades: { $error }
 update-click-to-retry = Klicka för att försöka igen.
 update-click-to-check = Klicka för att söka efter uppdateringar
 update-no-notes = Inga versionsanteckningar
+
+## Fondens rubrik (header.rs)
+
+how-title = Hur räknas det ut?
+header-hedged = Valutasäkrad
+header-no-estimate = Ingen uppskattning än
+header-since = { $day ->
+    [today] dagens fondkurs
+    [yesterday] gårdagens fondkurs
+    [mon] måndagens fondkurs
+    [tue] tisdagens fondkurs
+    [wed] onsdagens fondkurs
+    [thu] torsdagens fondkurs
+    [fri] fredagens fondkurs
+    [sat] lördagens fondkurs
+    [sun] söndagens fondkurs
+   *[date] fondkursen den { $date }
+}
+header-up = Upp sedan { $since }.
+header-down = Ned sedan { $since }.
+header-unchanged = Oförändrad sedan { $since }.
+header-error = De flesta dagar hamnar fondkursen högst { $error } ifrån det här.
+header-valuation-today = Dagens fondkurs sätts kl. { $time } och kommer oftast ut på kvällen.
+header-valuation-later = Nästa fondkurs sätts { $day } kl. { $time } och kommer oftast ut samma kväll.
+header-fx = I { $currency }: { $change }; växelkursen bidrar med { $fx }.
+header-last-price = Senaste fondkurs: { $price } { $currency } den { $date } ({ $change }).
+header-last-price-no-change = Senaste fondkurs: { $price } { $currency } den { $date }.
+header-measured-from = Mätt från { $time }, när senaste fondkursen sattes.
+header-estimate-for = En uppskattning av fondkursen (NAV) som sätts { $time }.
+header-updated-at = Uppdaterad kl. { $time }.
+header-coverage = Prissatt live: { $share } av fonden (täckning).
+header-score = Säkerhetspoäng { $score }, från 0 till 1.
+header-typical-error = Typiskt fel ±{ $error }: det senaste felet för slutliga uppskattningar mot fondkurserna, skalat efter hur fullständiga dagens data är.
+header-tracking-error = Avvikelse ±{ $error }: det senaste kvadratiska medelfelet för slutliga uppskattningar mot fondkurserna.
+header-holdings = Innehav: { $kind } ({ $source }) per { $date } · { $positions ->
+    [one] 1 innehav
+   *[other] { $positions } innehav
+} · { $disclosed } redovisat · { $mapped } kopplat till börssymboler
+header-holdings-pending = { " · " }{ $n } kvar att slå upp
+header-kind-regulatory = myndighetsrapport
+header-kind-issuer = fondbolagets fil
+header-kind-aggregator = mäklardata
+header-kind-manual = din egen fil
+header-kind-proxy = indexmodell
+header-exact-price = Senaste fondkurs exakt: { $price } { $currency } den { $date }, från { $source }.
+header-exact-price-no-source = Senaste fondkurs exakt: { $price } { $currency } den { $date }.
+header-model = Indexmodell: { $terms } · R² { $r2 } över { $days ->
+    [one] 1 dag
+   *[other] { $days } dagar
+} · { $used }
+header-model-used = används för den uppskattade delen
+header-model-weak = för svag passning för att användas
+header-isin = ISIN { $isin }

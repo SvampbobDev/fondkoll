@@ -10,6 +10,7 @@
 #[expect(dead_code, reason = "the stage 2 tasks give every helper its callers")]
 mod i18n;
 mod fund_list;
+mod header;
 mod history;
 mod holdings;
 mod install;

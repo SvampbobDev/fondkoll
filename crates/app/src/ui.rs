@@ -16,7 +16,7 @@ use fondkoll_engine::{AccuracyView, EngineHandle, EstimateView, FundView, Snapsh
 use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
-use crate::locale::{self, ago, local, pct};
+use crate::locale::{self, ago, pct};
 use crate::settings::Settings;
 
 use crate::theme::{AMBER, GREEN, MUTED, RED};
@@ -185,7 +185,7 @@ impl eframe::App for FondkollApp {
                     return;
                 }
                 if let Some(f) = fund_list::selected(&listed, self.selected) {
-                    detail_header(ui, f);
+                    crate::header::show(ui, f);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         for (t, label) in [
@@ -338,150 +338,6 @@ fn updated_hover(activity: Option<&str>, next: Option<DateTime<Utc>>, open: &[St
 /// Says that an estimate is the last stored one, not live.
 pub(crate) fn stored_note(at: DateTime<Utc>) -> String {
     t!("header-stored", time = locale::day_time(at))
-}
-
-/// A secondary line of the fund header.
-fn secondary(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(crate::theme::SMALL).color(MUTED)
-}
-
-/// Name, headline estimate and the facts behind it.
-fn detail_header(ui: &mut Ui, f: &FundView) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.heading(&f.name);
-        ui.label(RichText::new(f.isin.to_string()).color(MUTED));
-        if f.hedged {
-            ui.label(RichText::new("hedged").color(AMBER));
-        }
-    });
-    if let Some(p) = &f.problem {
-        ui.label(RichText::new(p).color(AMBER));
-    }
-
-    match &f.estimate {
-        Some(e) => {
-            ui.horizontal(|ui| {
-                ui.label(crate::theme::semibold(signed(e.base_return, 2).size(crate::theme::HEADLINE)));
-                ui.vertical(|ui| {
-                    ui.label(format!(
-                        "in {} · {} in {} · FX {}",
-                        f.base_currency,
-                        pct(e.nav_return, 2),
-                        f.nav_currency,
-                        pct(e.fx_contribution, 2)
-                    ));
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Coverage {:.1}%", e.coverage * 100.0));
-                        ui.label("·");
-                        confidence_label(ui, e);
-                        if let Some(x) = e.expected_error {
-                            ui.label("·");
-                            ui.label(format!("typical error ±{:.2}%", x * 100.0)).on_hover_text(
-                                "Recent error of final estimates against published NAVs, scaled by how complete today's data is",
-                            );
-                        }
-                    });
-                });
-            });
-        }
-        None => match f.stored_estimate() {
-            Some(p) => {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        crate::theme::semibold(signed(p.base_return, 2).size(crate::theme::HEADLINE)).color(MUTED),
-                    );
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "in {} · {} in {} · FX {}",
-                                f.base_currency,
-                                pct(p.nav_return, 2),
-                                f.nav_currency,
-                                pct(p.fx_return, 2)
-                            ))
-                            .color(MUTED),
-                        );
-                        ui.label(RichText::new(stored_note(p.ts)).color(AMBER));
-                    });
-                });
-            }
-            None => {
-                ui.label(RichText::new("No estimate yet").size(20.0).color(MUTED));
-            }
-        },
-    }
-
-    ui.horizontal_wrapped(|ui| {
-        if let Some(r) = f.reference {
-            ui.label(secondary(format!("Measured from {}", local(r, "%a %d %b %H:%M"))));
-        }
-        if let Some(n) = f.next_valuation {
-            ui.label(secondary(format!(
-                "· estimate for the NAV of {}",
-                local(n, "%a %d %b %H:%M")
-            )));
-        }
-        // Columns of the old overview table that the fund list does not show.
-        match (&f.estimate, f.stored_estimate()) {
-            (Some(e), _) => {
-                ui.label(secondary(format!("· updated {}", local(e.at, "%H:%M"))));
-            }
-            (None, Some(p)) => {
-                ui.label(secondary(format!("· updated {}", local(p.ts, "%H:%M"))))
-                    .on_hover_text(stored_note(p.ts));
-            }
-            (None, None) => {}
-        }
-        if let Some(te) = f.accuracy.as_ref().and_then(|a| a.tuning.tracking_error) {
-            ui.label(secondary(format!("· tracking error ±{:.2}%", te * 100.0)))
-                .on_hover_text("Recent root-mean-square error of final estimates against published NAVs");
-        }
-    });
-    if let Some(h) = &f.holdings {
-        let mut text = format!(
-            "Holdings: {} ({}) as of {} · {} positions · {:.1}% disclosed · {:.1}% mapped to symbols",
-            h.source_kind_label(),
-            h.source_id,
-            h.as_of,
-            h.count,
-            h.disclosed_weight * 100.0,
-            h.resolved_weight * 100.0
-        );
-        if h.unresolved_pending > 0 {
-            text.push_str(&format!(" · {} still to look up", h.unresolved_pending));
-        }
-        ui.label(secondary(text));
-    }
-    if let Some(n) = &f.last_nav {
-        let mut text = format!("Last NAV: {:.4} {} on {}", n.value, n.currency, n.date);
-        if let Some(c) = n.change {
-            text.push_str(&format!(" ({})", pct(c, 2)));
-        }
-        if let Some(s) = &n.source_id {
-            text.push_str(&format!(" · from {s}"));
-        }
-        ui.label(secondary(text));
-    }
-    if let Some(m) = &f.model {
-        let terms: Vec<String> = m
-            .symbols
-            .iter()
-            .zip(&m.betas)
-            .map(|(s, b)| format!("{s} β {b:.2}"))
-            .collect();
-        let use_note = if m.used {
-            "used for the modelled part"
-        } else {
-            "fit too weak to use"
-        };
-        ui.label(secondary(format!(
-            "Proxy model: {} · R² {:.2} over {} days · {use_note}",
-            terms.join(", "),
-            m.r_squared,
-            m.n_obs
-        )));
-    }
 }
 
 /// Today's intraday chart, contributors and breakdowns.
@@ -997,11 +853,6 @@ pub(crate) fn sure_text(level: ConfidenceLevel) -> RichText {
         ConfidenceLevel::Medium => RichText::new(t!("sure-medium")).color(AMBER),
         ConfidenceLevel::Low => RichText::new(t!("sure-low")).color(RED),
     }
-}
-
-fn confidence_label(ui: &mut Ui, e: &EstimateView) {
-    ui.label(sure_text(e.confidence.level))
-        .on_hover_text(format!("Score {:.2}", e.confidence.score));
 }
 
 pub(crate) fn status_text(s: SignalStatus) -> RichText {
