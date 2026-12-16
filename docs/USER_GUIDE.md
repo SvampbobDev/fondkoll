@@ -48,6 +48,10 @@ today's exchange rate, so afterwards it follows the price by itself; change it o
 new fund's first official price is in, only units can be entered. Leave the box empty (or type 0) to remove the
 amount. The same field is in **Settings → Funds** when you edit a fund.
 
+While you type, the box shows what the number stands for: *= 22 315 kr* for units, or how many units an amount in kr
+buys. Compare it with your bank before you save. Banks such as Avanza write units with three decimals after a comma:
+*13,657 andelar* is just under fourteen units, so type it with the comma. Fondkoll shows units the same way.
+
 The header then reads *You own 12,4 units · 15 760 kr · +233 kr today*: the units, what they are worth now (the
 last official price moved by today's estimate) and today's gain or loss. Each fund's row in the list shows the gain
 under its percent, and **Your funds today** at the top of the list adds them up, with the change in percent of what

@@ -13,7 +13,7 @@ use fondkoll_engine::EngineHandle;
 
 use crate::i18n::{LANGUAGES, Language, language};
 use crate::lookup::Lookup;
-use crate::owned::{AmountKind, to_units, units_text};
+use crate::owned::{AmountKind, preview_in, to_units, units_text};
 
 const MUTED: Color32 = Color32::from_gray(150);
 const RED: Color32 = Color32::from_rgb(235, 90, 90);
@@ -112,8 +112,8 @@ struct FundEditor {
     units_kind: AmountKind,
     /// What one unit is worth in your currency (for an amount in money).
     unit_price: Option<f64>,
-    /// How your currency is written after an amount (`kr`).
-    base_word: String,
+    /// Your currency (Show results in), for the amount.
+    base: Currency,
 }
 
 impl FundEditor {
@@ -139,7 +139,7 @@ impl FundEditor {
             error: None,
             units_kind: AmountKind::Units,
             unit_price: None,
-            base_word: String::new(),
+            base: Currency::SEK,
         }
     }
 
@@ -523,7 +523,7 @@ impl Settings {
                 .iter()
                 .find(|f| f.isin.as_str().eq_ignore_ascii_case(&isin))
                 .and_then(|f| f.unit_price);
-            ed.base_word = crate::locale::currency_word(engine.config().base_currency);
+            ed.base = engine.config().base_currency;
         }
         egui::ScrollArea::vertical()
             .max_height(ui.available_height() - 70.0)
@@ -804,7 +804,7 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut ed.entry.units).desired_width(110.0));
                 ui.selectable_value(&mut ed.units_kind, AmountKind::Units, t!("owned-kind-units"));
-                let base = ed.base_word.clone();
+                let base = crate::locale::currency_word(ed.base);
                 let money = ui.add_enabled(
                     ed.unit_price.is_some(),
                     egui::Button::selectable(ed.units_kind == AmountKind::Money, base),
@@ -813,6 +813,9 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
                     ed.units_kind = AmountKind::Money;
                 }
                 money.on_disabled_hover_text(t!("owned-no-price"));
+                if let Some(p) = preview_in(language(), &ed.entry.units, ed.units_kind, ed.unit_price, ed.base) {
+                    ui.label(RichText::new(p).color(MUTED));
+                }
             });
             ui.end_row();
         });

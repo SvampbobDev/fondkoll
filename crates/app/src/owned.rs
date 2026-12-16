@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use eframe::egui::{self, Key, RichText, Ui};
-use fondkoll_core::Isin;
+use fondkoll_core::{Currency, Isin};
 use fondkoll_data::{Config, ConfigDocument, parse_units};
 use fondkoll_engine::{EngineHandle, FundView};
 
@@ -54,9 +54,10 @@ pub(crate) fn to_units(text: &str, kind: AmountKind, unit_price: Option<f64>) ->
     }
 }
 
-/// Units with up to two decimals and no trailing zeros: `12,4`, `100`.
+/// Units with up to three decimals, as Avanza shows them, and no trailing
+/// zeros: `13,657`, `12,4`, `100`.
 pub(crate) fn units_in(lang: Language, units: f64) -> String {
-    let s = num_in(lang, units, 2);
+    let s = num_in(lang, units, 3);
     let decimal = if lang == Language::En { '.' } else { ',' };
     match s.split_once(decimal) {
         Some((int, frac)) => {
@@ -69,6 +70,25 @@ pub(crate) fn units_in(lang: Language, units: f64) -> String {
         }
         None => s,
     }
+}
+
+/// What the number typed in an amount box stands for, shown beside it while
+/// typing so a slip (units typed a thousand times too many) shows before
+/// saving: the value of typed units (`= 22 315 kr`), or the units typed
+/// money buys (`= 13,657 units`). `None` without a price or a number.
+pub(crate) fn preview_in(
+    lang: Language,
+    text: &str,
+    kind: AmountKind,
+    unit_price: Option<f64>,
+    ccy: Currency,
+) -> Option<String> {
+    let price = unit_price.filter(|p| *p > 0.0)?;
+    let units = to_units(text, kind, Some(price)).ok()??;
+    Some(match kind {
+        AmountKind::Units => format!("= {}", locale::money_in(lang, units * price, ccy, false)),
+        AmountKind::Money => format!("= {} {}", units_in(lang, units), t!("owned-kind-units")),
+    })
 }
 
 /// Units as a text box shows them: every decimal kept, with the language's
@@ -154,6 +174,9 @@ impl AmountEdit {
                 self.close();
             }
         });
+        if let Some(p) = preview_in(language(), &self.text, self.kind, f.unit_price, f.base_currency) {
+            ui.label(RichText::new(p).color(MUTED));
+        }
         if let Some(e) = &self.error {
             ui.label(RichText::new(e).color(RED));
         }
@@ -231,6 +254,29 @@ mod tests {
     }
 
     #[test]
+    fn the_box_says_what_the_typed_number_is_worth() {
+        use fondkoll_core::Currency;
+        let p = Some(1633.97);
+        let sv = |text, kind| preview_in(Language::Sv, text, kind, p, Currency::SEK);
+        assert_eq!(
+            sv("13,657", AmountKind::Units).as_deref(),
+            Some("= 22\u{a0}315\u{a0}kr")
+        );
+        assert_eq!(
+            sv("13657", AmountKind::Units).as_deref(),
+            Some("= 22\u{a0}315\u{a0}128\u{a0}kr")
+        );
+        let en = preview_in(Language::En, "22315,13", AmountKind::Money, p, Currency::SEK);
+        assert_eq!(en.as_deref(), Some("= 13.657 units"));
+        assert_eq!(sv("", AmountKind::Units), None);
+        assert_eq!(sv("x", AmountKind::Units), None);
+        assert_eq!(
+            preview_in(Language::Sv, "5", AmountKind::Units, None, Currency::SEK),
+            None
+        );
+    }
+
+    #[test]
     fn money_is_turned_into_units_to_four_decimals() {
         assert_eq!(to_units("15000", AmountKind::Money, Some(1271.23)), Ok(Some(11.7996)));
     }
@@ -255,7 +301,14 @@ mod tests {
     fn units_show_without_trailing_zeros() {
         assert_eq!(units_in(Language::Sv, 12.4), "12,4");
         assert_eq!(units_in(Language::En, 100.0), "100");
-        assert_eq!(units_in(Language::En, 1234.567), "1,234.57");
+        assert_eq!(units_in(Language::En, 1234.567), "1,234.567");
+        assert_eq!(
+            units_in(Language::Sv, 13.657),
+            "13,657",
+            "three decimals, as Avanza shows units"
+        );
+        assert_eq!(units_in(Language::Sv, 13657.0), "13\u{a0}657");
+        assert_eq!(units_in(Language::Sv, 11.79959), "11,8");
     }
 
     #[test]
