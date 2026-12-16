@@ -333,16 +333,25 @@ pub struct Settings {
     lookup: Lookup,
     show_secrets: bool,
     message: Option<(bool, String)>,
-    /// Focus the fund search the next time the Funds tab is drawn.
-    focus_search: bool,
 }
 
 impl Settings {
-    /// Open the window on the Funds tab with the fund search focused.
-    pub fn open_add_fund(&mut self, engine: &EngineHandle) {
+    /// Open the window on the Funds tab with an empty fund form, for a fund
+    /// the quick search cannot find.
+    pub fn open_manual_entry(&mut self, engine: &EngineHandle) {
         self.open(engine);
         self.tab = Some(Tab::Funds);
-        self.focus_search = true;
+        if self.draft.is_some() {
+            self.editor = Some(FundEditor::new(FundEntry::default(), None, None));
+        }
+    }
+
+    /// Read the config again if the window is open, after something else
+    /// changed it.
+    pub fn reload_if_open(&mut self, engine: &EngineHandle) {
+        if self.open {
+            self.open(engine);
+        }
     }
 
     /// Open the window, reading the config the engine runs with.
@@ -443,7 +452,6 @@ impl Settings {
                     draft,
                     &mut self.editor,
                     &mut self.search,
-                    &mut self.focus_search,
                     &self.lookup,
                     &mut self.message,
                 ),
@@ -497,7 +505,6 @@ fn funds_tab(
     draft: &mut Draft,
     editor: &mut Option<FundEditor>,
     search: &mut String,
-    focus_search: &mut bool,
     lookup: &Lookup,
     message: &mut Option<(bool, String)>,
 ) {
@@ -630,9 +637,6 @@ fn funds_tab(
                 .hint_text(t!("settings-search-hint"))
                 .desired_width(320.0),
         );
-        if std::mem::take(focus_search) {
-            field.request_focus();
-        }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (ui
             .add_enabled(!busy, egui::Button::new(t!("settings-search")))

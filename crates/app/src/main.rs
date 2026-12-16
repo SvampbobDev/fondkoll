@@ -17,7 +17,6 @@ mod install;
 mod locale;
 mod logging;
 mod lookup;
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the window in the next task"))]
 mod quick_add;
 mod settings;
 mod sources;

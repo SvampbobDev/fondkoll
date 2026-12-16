@@ -14,6 +14,7 @@ use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
 use crate::locale::{self, ago, pct};
+use crate::quick_add::{QuickAdd, QuickAddEvent};
 use crate::settings::Settings;
 
 use crate::theme::{AMBER, GREEN, MUTED, RED};
@@ -66,6 +67,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 show_problems: false,
                 order: kept.order,
                 fit_message: None,
+                quick_add: QuickAdd::default(),
             }))
         }),
     )
@@ -178,6 +180,8 @@ struct FondkollApp {
     order: ListOrder,
     /// What became of applying a suggested valuation point, per fund.
     fit_message: Option<(Isin, bool, String)>,
+    /// The fund search for the empty window and the Add fund window.
+    quick_add: QuickAdd,
 }
 
 impl eframe::App for FondkollApp {
@@ -199,27 +203,35 @@ impl eframe::App for FondkollApp {
 
         egui::Panel::top("status").show(ui, |ui| self.top_bar(ui, &snap));
         let listed = fund_list::ordered(&snap.funds, self.order);
-        egui::Panel::left("funds")
-            .resizable(true)
-            .default_size(320.0)
-            .size_range(260.0..=480.0)
-            .frame(egui::Frame::new().fill(crate::theme::BACKGROUND))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    let shown = fund_list::selected(&listed, self.selected).map(|f| f.isin);
-                    if let Some(isin) = fund_list::show(ui, &listed, shown, &mut self.order) {
-                        self.selected = Some(isin);
-                    }
+        // The config, not the snapshot: a starting engine has not listed its
+        // funds yet, and the search must not flash up meanwhile.
+        let no_funds = self.engine.config().funds.is_empty();
+        let mut event = None;
+        if !no_funds {
+            egui::Panel::left("funds")
+                .resizable(true)
+                .default_size(320.0)
+                .size_range(260.0..=480.0)
+                .frame(egui::Frame::new().fill(crate::theme::BACKGROUND))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        let shown = fund_list::selected(&listed, self.selected).map(|f| f.isin);
+                        if let Some(isin) = fund_list::show(ui, &listed, shown, &mut self.order) {
+                            self.selected = Some(isin);
+                        }
+                    });
                 });
-            });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                if no_funds {
+                    ui.add_space((ui.available_height() * 0.2).max(24.0));
+                    event = self.quick_add.show(ui, &self.engine);
+                    return;
+                }
                 if snap.funds.is_empty() {
                     ui.add_space(20.0);
-                    ui.label(t!("empty-no-funds"));
-                    if ui.button(t!("empty-add-fund")).clicked() {
-                        self.settings.open_add_fund(&self.engine);
-                    }
+                    ui.label(RichText::new(t!("quick-add-waiting")).color(MUTED));
                     return;
                 }
                 if let Some(f) = fund_list::selected(&listed, self.selected) {
@@ -269,6 +281,10 @@ impl eframe::App for FondkollApp {
             });
         });
         let ctx = ui.ctx().clone();
+        if let Some(e) = self.quick_add.window(&ctx, &self.engine) {
+            event = Some(e);
+        }
+        self.quick_added(event);
         self.settings.show(&ctx, &self.engine);
         crate::sources::window(&ctx, &snap.status.sources, &mut self.show_sources);
         problems_window(&ctx, &snap.status.errors, &mut self.show_problems);
@@ -276,6 +292,23 @@ impl eframe::App for FondkollApp {
 }
 
 impl FondkollApp {
+    /// Act on what the quick fund search did.
+    fn quick_added(&mut self, event: Option<QuickAddEvent>) {
+        match event {
+            Some(QuickAddEvent::Added(isin)) => {
+                self.selected = Some(isin);
+                self.tab = DetailTab::Today;
+                self.settings.reload_if_open(&self.engine);
+            }
+            Some(QuickAddEvent::AlreadyListed(isin)) => {
+                self.selected = Some(isin);
+                self.tab = DetailTab::Today;
+            }
+            Some(QuickAddEvent::ManualEntry) => self.settings.open_manual_entry(&self.engine),
+            None => {}
+        }
+    }
+
     /// Name, when the last update finished, and the buttons; problems and
     /// data sources as small marks.
     fn top_bar(&mut self, ui: &mut Ui, snap: &Snapshot) {
@@ -312,7 +345,7 @@ impl FondkollApp {
                     self.engine.refresh();
                 }
                 if ui.button(t!("top-add-fund")).clicked() {
-                    self.settings.open_add_fund(&self.engine);
+                    self.quick_add.window_open = true;
                 }
                 crate::update::version_label(ui, &self.updater);
                 crate::sources::button(ui, &s.sources, &mut self.show_sources);
