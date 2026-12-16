@@ -13,7 +13,7 @@ app    (fondkoll)         the egui window, the settings window and the `--once`/
 ```
 
 Dependencies point one way: `app → engine → data → core`. The UI never talks to a data source directly, except
-`app/src/lookup.rs`, which uses the Avanza client to search for funds in the settings window.
+`app/src/lookup.rs`, which uses the Avanza client to search for funds (the quick search and the settings window).
 
 ## Threads and data flow
 
@@ -233,6 +233,12 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   `[[fund]]` order through `ConfigDocument::order_funds`). Edits a `Draft`, saves through
   `ConfigDocument`, then `EngineHandle::reload`.
 * `app/src/lookup.rs`: background Avanza search for "Add a fund", suggests a valuation point.
+* `app/src/quick_add.rs`: the quick fund search, *Which fund do you own?*: in the middle of the window while the
+  config has no funds (the fund list is hidden), and in the Add fund window from the top bar. Searches half a second
+  after typing stops (`due_query`, only the latest query once the previous request is done); a picked fund is saved
+  in one step by `add_fund` (`ConfigDocument::upsert_fund` + `save`, nothing written if its ISIN is listed), then
+  `EngineHandle::reload`. Returns a `QuickAddEvent` that `ui.rs` acts on (select the fund, or open Settings on the
+  manual form).
 * `app/src/sources.rs`: the Sources window (the top bar's sources dot): per source and role, calls, failures, last answer
   and last failure, from `EngineStatus::sources`.
 * `app/src/main.rs`: argument parsing, config loading, `--once`, `--export <folder>`.

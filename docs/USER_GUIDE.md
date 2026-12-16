@@ -30,6 +30,15 @@ Settings are kept in `%APPDATA%\fondkoll\fondkoll.toml`. If you used an older ve
 the program, it is moved there the first time the new version starts, and the old file is renamed
 `fondkoll.toml.moved`.
 
+## Your first fund
+
+With no funds yet, the window asks **Which fund do you own?** Type part of the fund's name, for example *Robur
+Technology*; the search starts by itself when you stop typing (or press Enter) and lists matching funds from Avanza.
+Click yours: it is added and saved, appears in the fund list, and its first estimate comes with the next update,
+usually within half a minute. Fondkoll picks where its holdings and official price come from and when its price is
+set; you can change that later in **Settings → Funds**. A fund Avanza does not list can be added by ISIN there:
+click **Not on Avanza? Add it by ISIN in Settings**.
+
 ## Top bar
 
 | Item | Meaning |
@@ -39,7 +48,7 @@ the program, it is moved there the first time the new version starts, and the ol
 | **⚠ 2** | Appears when something went wrong, with the number of problems. Click it to read them (below). |
 | **Dot** | The data sources: green while all of them answer, amber when one has stopped. Click it for the Data sources window (below). |
 | **v0.x.y** | The version you are running. Click it to check for updates now. |
-| **Add fund** | Opens Settings on the fund search. |
+| **Add fund** | Opens the same fund search as above in a small window. Picking a fund you already have selects it. |
 | **Refresh** | Update now instead of waiting. |
 | **Settings** | Funds, data sources and API keys. The config file in use is shown at the bottom of the Settings window. |
 

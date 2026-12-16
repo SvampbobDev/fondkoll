@@ -13,7 +13,8 @@ its own.
   * **Plain language and Swedish — done.** Plain wording (*official price* for NAV, *Quite sure* for High
     confidence), the technical figures behind *How is this worked out?*, every window text in `en.ftl` and `sv.ftl`,
     English by default and Swedish in Settings → General.
-  * **First start — S.** A search box (*Which fund do you own?*) instead of an empty list.
+  * **First start — done.** With no funds the window asks *Which fund do you own?*; picking a result adds and saves
+    the fund. Add fund in the top bar opens the same search.
 * **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
   and a portfolio total. New `[[fund]] units` setting, the amount in the fund list and the fund's header, and a
   total. After the redesign, since it places these in the new layout.
