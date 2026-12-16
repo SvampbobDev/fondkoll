@@ -17,6 +17,7 @@ mod install;
 mod locale;
 mod logging;
 mod lookup;
+mod owned;
 mod quick_add;
 mod settings;
 mod sources;

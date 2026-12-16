@@ -9,6 +9,7 @@ use fondkoll_engine::FundView;
 
 use crate::i18n::{Language, language};
 use crate::locale::{self, num, share, share_in};
+use crate::owned::AmountEdit;
 use crate::theme::{AMBER, MUTED};
 use crate::ui::{signed, stored_note, sure_text};
 
@@ -116,7 +117,8 @@ fn detail(text: impl Into<String>) -> RichText {
 }
 
 /// Name, headline move and the plain sentences, then the details.
-pub(crate) fn show(ui: &mut Ui, f: &FundView) {
+/// Returns the units to save when the amount you own was changed.
+pub(crate) fn show(ui: &mut Ui, f: &FundView, amount: &mut AmountEdit) -> Option<Option<f64>> {
     let lang = language();
     let now = Utc::now();
     ui.add_space(6.0);
@@ -168,6 +170,7 @@ pub(crate) fn show(ui: &mut Ui, f: &FundView) {
             ui.label(RichText::new(t!("header-no-estimate")).size(20.0).color(MUTED));
         }
     }
+    let save = amount.show(ui, f);
 
     if f.nav_currency != f.base_currency {
         let moves = match (&f.estimate, f.stored_estimate()) {
@@ -208,6 +211,7 @@ pub(crate) fn show(ui: &mut Ui, f: &FundView) {
     egui::CollapsingHeader::new(t!("how-title"))
         .id_salt("how-header")
         .show(ui, |ui| details(ui, f));
+    save
 }
 
 /// Everything else the header knows, each with what it means.

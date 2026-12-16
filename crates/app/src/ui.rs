@@ -14,6 +14,7 @@ use crate::fund_list::{self, ListOrder};
 use crate::history::HistoryView;
 use crate::holdings::HoldingsTable;
 use crate::locale::{self, ago, pct};
+use crate::owned::AmountEdit;
 use crate::quick_add::{QuickAdd, QuickAddEvent};
 use crate::settings::Settings;
 
@@ -68,6 +69,7 @@ pub fn run(cfg: Config, note: String) -> Result<(), String> {
                 order: kept.order,
                 fit_message: None,
                 quick_add: QuickAdd::default(),
+                amount: AmountEdit::default(),
             }))
         }),
     )
@@ -182,6 +184,8 @@ struct FondkollApp {
     fit_message: Option<(Isin, bool, String)>,
     /// The fund search for the empty window and the Add fund window.
     quick_add: QuickAdd,
+    /// The amount you own of the chosen fund, as edited in its header.
+    amount: AmountEdit,
 }
 
 impl eframe::App for FondkollApp {
@@ -235,7 +239,12 @@ impl eframe::App for FondkollApp {
                     return;
                 }
                 if let Some(f) = fund_list::selected(&listed, self.selected) {
-                    crate::header::show(ui, f);
+                    if let Some(units) = crate::header::show(ui, f, &mut self.amount) {
+                        match crate::owned::save_units(&self.engine, &f.isin, units) {
+                            Ok(_) => self.amount.close(),
+                            Err(e) => self.amount.fail(t!("owned-save-failed", error = e)),
+                        }
+                    }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         for (t, label) in [

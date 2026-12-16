@@ -54,6 +54,28 @@ pub(crate) fn pct(x: f64, digits: usize) -> String {
     pct_in(language(), x, digits)
 }
 
+/// The word written after an amount: `kr` for Swedish kronor, else the code.
+pub(crate) fn currency_word(ccy: fondkoll_core::Currency) -> String {
+    if ccy == fondkoll_core::Currency::SEK {
+        "kr".to_owned()
+    } else {
+        ccy.to_string()
+    }
+}
+
+/// An amount in whole units of `ccy`: `+1 108 kr`. `signed` adds `+` to
+/// amounts above zero (after rounding).
+pub(crate) fn money_in(lang: Language, x: f64, ccy: fondkoll_core::Currency, signed: bool) -> String {
+    let rounded = x.round();
+    let n = num_in(lang, rounded, 0);
+    let plus = if signed && rounded > 0.0 { "+" } else { "" };
+    format!("{plus}{n}{NBSP}{}", currency_word(ccy))
+}
+
+pub(crate) fn money(x: f64, ccy: fondkoll_core::Currency, signed: bool) -> String {
+    money_in(language(), x, ccy, signed)
+}
+
 /// A fraction as an unsigned percentage: `0.934` → `93.4%`.
 pub(crate) fn share_in(lang: Language, x: f64, digits: usize) -> String {
     let n = num_in(lang, x * 100.0, digits);
@@ -187,6 +209,19 @@ mod tests {
         assert_eq!(pct_in(Language::Sv, -0.012, 2), "-1,20\u{a0}%");
         assert_eq!(pct_in(Language::En, -0.000_001, 2), "+0.00%");
         assert_eq!(share_in(Language::Sv, 0.934, 1), "93,4\u{a0}%");
+    }
+
+    #[test]
+    fn money_is_whole_units_with_the_currency_word() {
+        use fondkoll_core::Currency;
+        assert_eq!(
+            money_in(Language::Sv, 1108.4, Currency::SEK, true),
+            "+1\u{a0}108\u{a0}kr"
+        );
+        assert_eq!(money_in(Language::En, -233.2, Currency::SEK, true), "-233\u{a0}kr");
+        assert_eq!(money_in(Language::En, 15760.0, Currency::USD, false), "15,760\u{a0}USD");
+        assert_eq!(money_in(Language::En, 0.3, Currency::SEK, true), "0\u{a0}kr");
+        assert_eq!(money_in(Language::En, -0.3, Currency::SEK, true), "0\u{a0}kr");
     }
 
     #[test]
