@@ -12,6 +12,7 @@ pub mod estimate;
 pub mod fund;
 pub mod holding;
 pub mod ids;
+pub mod portfolio;
 pub mod regression;
 pub mod series;
 pub mod signal;
@@ -26,6 +27,7 @@ pub use estimate::{Bucket, Contribution, Estimate, EstimateInput, ResidualSignal
 pub use fund::{FundSpec, NavPoint};
 pub use holding::{AssetClass, Holding, HoldingsSnapshot, SourceKind};
 pub use ids::{Cusip, Figi, Isin, SecurityId, Sedol, Symbol};
+pub use portfolio::{Position, Total};
 pub use regression::{LinearModel, RegressionOptions};
 pub use signal::{PriceSignal, SignalStatus};
 pub use valuation::{FxFixing, ValuationPoint};
