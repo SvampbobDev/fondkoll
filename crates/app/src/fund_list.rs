@@ -2,11 +2,24 @@
 //! move, the order it is shown in, and which fund is selected.
 
 use eframe::egui::{self, Align, Layout, RichText, Sense, Shape, Ui, UiBuilder, vec2};
+use fondkoll_core::Currency;
 use fondkoll_core::Isin;
-use fondkoll_engine::FundView;
+use fondkoll_engine::{FundView, PortfolioView};
 
-use crate::theme::{ACCENT, LIST_MOVE, LIST_NAME, SECONDARY, SMALL, SURFACE, semibold};
+use crate::locale::{money, pct};
+use crate::theme::{ACCENT, GREEN, LINE, LIST_MOVE, LIST_NAME, RED, SECONDARY, SMALL, SURFACE, semibold};
 use crate::ui::{signed, stored_note, sure_text};
+
+/// Green for a gain, red for a loss, grey for none (after rounding).
+fn money_color(x: f64) -> egui::Color32 {
+    if x.round() > 0.0 {
+        GREEN
+    } else if x.round() < 0.0 {
+        RED
+    } else {
+        SECONDARY
+    }
+}
 
 /// The order of the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -64,8 +77,18 @@ pub(crate) fn selected<'a>(listed: &[&'a FundView], remembered: Option<Isin>) ->
         .copied()
 }
 
-/// The list: the order menu, then one row per fund. Returns a clicked fund.
-pub(crate) fn show(ui: &mut Ui, listed: &[&FundView], selected: Option<Isin>, order: &mut ListOrder) -> Option<Isin> {
+/// The list: what you own today (when you have set amounts), the order menu,
+/// then one row per fund. Returns a clicked fund.
+pub(crate) fn show(
+    ui: &mut Ui,
+    listed: &[&FundView],
+    portfolio: Option<&PortfolioView>,
+    selected: Option<Isin>,
+    order: &mut ListOrder,
+) -> Option<Isin> {
+    if let (Some(p), Some(f)) = (portfolio, listed.first()) {
+        total(ui, p, f.base_currency);
+    }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(18.0);
@@ -86,6 +109,44 @@ pub(crate) fn show(ui: &mut Ui, listed: &[&FundView], selected: Option<Isin>, or
         }
     }
     clicked
+}
+
+/// Today's gain or loss of everything you own, with how many funds it covers.
+fn total(ui: &mut Ui, p: &PortfolioView, base: Currency) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(t!("portfolio-title")).size(LIST_NAME));
+                ui.with_layout(Layout::top_down(Align::Max), |ui| match p.gain {
+                    Some(g) => {
+                        let color = if p.stored { SECONDARY } else { money_color(g) };
+                        ui.label(
+                            semibold(RichText::new(money(g, base, true)))
+                                .size(LIST_MOVE)
+                                .color(color),
+                        );
+                        if let Some(c) = p.change {
+                            ui.label(RichText::new(pct(c, 2)).size(SMALL).color(color));
+                        }
+                    }
+                    None => {
+                        ui.label(RichText::new(money(p.value_then, base, false)).size(LIST_MOVE));
+                    }
+                });
+            });
+            if p.covered < p.owned {
+                ui.label(
+                    RichText::new(t!("portfolio-covered", covered = p.covered, owned = p.owned))
+                        .size(SMALL)
+                        .color(SECONDARY),
+                );
+            }
+        });
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, LINE);
 }
 
 /// One fund's row; true when clicked.
@@ -151,8 +212,19 @@ fn row_content(ui: &mut Ui, f: &FundView) {
             }
         });
     });
-    if let Some(s) = second {
-        ui.label(s.size(SMALL));
+    let gain = f.owned.as_ref().and_then(|o| o.gain.map(|g| (g, o.stored)));
+    if second.is_some() || gain.is_some() {
+        ui.horizontal_top(|ui| {
+            if let Some(s) = second {
+                ui.label(s.size(SMALL));
+            }
+            if let Some((g, stored)) = gain {
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    let color = if stored { SECONDARY } else { money_color(g) };
+                    ui.label(RichText::new(money(g, f.base_currency, true)).size(SMALL).color(color));
+                });
+            }
+        });
     }
 }
 
@@ -162,7 +234,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use fondkoll_core::{Currency, Isin};
     use fondkoll_data::IntradayPoint;
-    use fondkoll_engine::FundView;
+    use fondkoll_engine::{FundView, OwnedView, PortfolioView};
 
     const ISINS: [&str; 4] = ["SE0000709123", "SE0000538944", "US4642872000", "IE00B4L5Y983"];
 
@@ -259,10 +331,73 @@ mod tests {
         let listed: Vec<&FundView> = funds.iter().collect();
         let mut out = ctx.run_ui(input, |ui| {
             let mut order = ListOrder::Yours;
-            clicked = show(ui, &listed, None, &mut order);
+            clicked = show(ui, &listed, None, None, &mut order);
         });
         out.textures_delta.clear();
         clicked
+    }
+
+    /// Every text the list draws in one frame.
+    fn drawn(funds: &[FundView], portfolio: Option<&PortfolioView>) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let listed: Vec<&FundView> = funds.iter().collect();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 400.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let mut order = ListOrder::Yours;
+            show(ui, &listed, portfolio, None, &mut order);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn owned(gain: Option<f64>) -> OwnedView {
+        OwnedView {
+            units: 10.0,
+            value_then: Some(1000.0),
+            value_now: Some(1000.0 + gain.unwrap_or(0.0)),
+            gain,
+            stored: false,
+        }
+    }
+
+    #[test]
+    fn an_owned_fund_shows_todays_gain_in_money() {
+        let mut a = fund(0, "Alpha", Some(0.02));
+        a.owned = Some(owned(Some(20.0)));
+        let texts = drawn(&[a, fund(1, "Beta", Some(0.01))], None);
+        assert!(texts.iter().any(|t| t == "+20\u{a0}kr"), "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| t.ends_with("kr")).count(), 1, "{texts:?}");
+    }
+
+    #[test]
+    fn the_total_says_how_many_funds_it_covers() {
+        let p = PortfolioView {
+            gain: Some(20.0),
+            change: Some(0.02),
+            value_then: 1500.0,
+            covered: 1,
+            owned: 2,
+            stored: false,
+        };
+        let texts = drawn(&[fund(0, "Alpha", Some(0.02))], Some(&p));
+        for want in ["Your funds today", "+20\u{a0}kr", "+2.00%", "1 of 2 funds"] {
+            assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
+        }
+        let all = PortfolioView { covered: 2, ..p };
+        assert!(
+            !drawn(&[fund(0, "Alpha", Some(0.02))], Some(&all))
+                .iter()
+                .any(|t| t.contains(" of "))
+        );
     }
 
     #[test]
@@ -290,7 +425,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             let mut order = ListOrder::Yours;
-            show(ui, &listed, None, &mut order);
+            show(ui, &listed, None, None, &mut order);
         });
         out.textures_delta.clear();
         out.shapes

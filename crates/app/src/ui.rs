@@ -220,7 +220,9 @@ impl eframe::App for FondkollApp {
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                         let shown = fund_list::selected(&listed, self.selected).map(|f| f.isin);
-                        if let Some(isin) = fund_list::show(ui, &listed, shown, &mut self.order) {
+                        if let Some(isin) =
+                            fund_list::show(ui, &listed, snap.portfolio.as_ref(), shown, &mut self.order)
+                        {
                             self.selected = Some(isin);
                         }
                     });
