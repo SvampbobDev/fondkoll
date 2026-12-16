@@ -343,10 +343,13 @@ impl Default for Config {
 
 impl Config {
     /// The same config apart from how many units of each fund you own: the
-    /// engine can then take the new units without starting over.
+    /// engine can then take the new units without starting over. The file
+    /// format's version is ignored too: saving adds it to a file without
+    /// one, and it changes nothing the engine does.
     pub fn same_except_units(&self, other: &Config) -> bool {
         let without = |c: &Config| {
             let mut c = c.clone();
+            c.version = None;
             for f in &mut c.funds {
                 f.units = None;
             }
@@ -587,6 +590,14 @@ mod tests {
         assert!(!a.same_except_units(&renamed));
         let faster = Config::from_toml(&format!("refresh_seconds = 30\n{base}")).unwrap();
         assert!(!a.same_except_units(&faster));
+    }
+
+    #[test]
+    fn same_except_units_ignores_the_version_saving_adds() {
+        let base = "[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\n";
+        let old = Config::from_toml(base).unwrap();
+        let saved = Config::from_toml(&format!("version = 1\n{base}units = 2\n")).unwrap();
+        assert!(old.same_except_units(&saved));
     }
 
     #[test]
