@@ -92,6 +92,9 @@ hedged = false
 # Converts foreign holdings at a daily FX fixing instead of at the valuation
 # point, e.g. the WM/Reuters 16:00 London rate (Swedbank Robur Technology does).
 # fx_fixing = "16:00 Europe/London"
+# How many units you own; the window shows the value and today's gain. It can
+# also take an amount in kr and turns it into units.
+# units = 12.4
 
 # A US ETF with issuer holdings and Yahoo NAVs.
 # [[fund]]

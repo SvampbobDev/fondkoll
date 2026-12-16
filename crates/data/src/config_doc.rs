@@ -74,6 +74,27 @@ pub struct FundEntry {
     pub nav: Option<Vec<String>>,
     pub proxies: Vec<String>,
     pub source_keys: BTreeMap<String, String>,
+    /// How many units you own, as typed (see [`parse_units`]); empty: none.
+    pub units: String,
+}
+
+/// A number of units as typed: either decimal separator, spaces (also
+/// no-break spaces) between thousands. Empty or zero means none.
+pub fn parse_units(s: &str) -> std::result::Result<Option<f64>, String> {
+    let cleaned: String = s
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\u{a0}' | '\u{202f}'))
+        .map(|c| if c == ',' { '.' } else { c })
+        .collect();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    let n: f64 = cleaned.parse().map_err(|_| format!("'{}' is not a number", s.trim()))?;
+    if !n.is_finite() || n < 0.0 {
+        return Err(format!("'{}' is not a positive number", s.trim()));
+    }
+    Ok((n > 0.0).then_some(n))
 }
 
 impl FundEntry {
@@ -90,6 +111,7 @@ impl FundEntry {
             nav: f.nav.clone(),
             proxies: f.proxies.iter().map(ToString::to_string).collect(),
             source_keys: f.source_keys.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            units: f.units.map(|u| u.to_string()).unwrap_or_default(),
         }
     }
 
@@ -117,6 +139,7 @@ impl FundEntry {
                 .parse::<FxFixing>()
                 .map_err(|e| format!("FX fixing: {e}"))?;
         }
+        parse_units(&self.units).map_err(|e| format!("units: {e}"))?;
         Ok(())
     }
 
@@ -159,6 +182,12 @@ impl FundEntry {
                 keys.insert(k.trim(), Value::from(v.trim()));
             }
             t["source_keys"] = value(keys);
+        }
+        match parse_units(&self.units).ok().flatten() {
+            Some(u) => t["units"] = value(u),
+            None => {
+                t.remove("units");
+            }
         }
     }
 }
@@ -378,6 +407,26 @@ impl ConfigDocument {
         }
     }
 
+    /// Set or remove how many units of fund `isin` you own.
+    pub fn set_units(&mut self, isin: &Isin, units: Option<f64>) -> Result<()> {
+        let t = self
+            .funds_mut()
+            .iter_mut()
+            .find(|t| {
+                t.get("isin")
+                    .and_then(Item::as_str)
+                    .is_some_and(|i| i.trim().eq_ignore_ascii_case(isin.as_str()))
+            })
+            .ok_or_else(|| DataError::Config(format!("fund {isin} is not in the file")))?;
+        match units {
+            Some(u) => t["units"] = value(u),
+            None => {
+                t.remove("units");
+            }
+        }
+        Ok(())
+    }
+
     /// Remove the fund with this ISIN; false if there was none.
     pub fn remove_fund(&mut self, isin: &str) -> bool {
         let funds = self.funds_mut();
@@ -565,6 +614,56 @@ valuation_point = "close 23:00 Europe/Stockholm"
 [fund.ticker_overrides]
 "TW0002330008" = "TSM"   # keep this
 "#;
+
+    #[test]
+    fn parse_units_accepts_both_separators_and_refuses_the_rest() {
+        assert_eq!(parse_units("12,4").unwrap(), Some(12.4));
+        assert_eq!(parse_units(" 12.4 ").unwrap(), Some(12.4));
+        assert_eq!(parse_units("1 000").unwrap(), Some(1000.0));
+        assert_eq!(parse_units("1\u{a0}000,5").unwrap(), Some(1000.5));
+        assert_eq!(parse_units("").unwrap(), None);
+        assert_eq!(parse_units("0").unwrap(), None);
+        assert!(parse_units("-5").is_err());
+        assert!(parse_units("abc").is_err());
+        assert!(parse_units("inf").is_err());
+    }
+
+    #[test]
+    fn units_round_trip_through_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        let isin: Isin = "SE0000709123".parse().unwrap();
+        d.set_units(&isin, Some(12.4)).unwrap();
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.funds[0].units, Some(12.4));
+        assert_eq!(FundEntry::from_config(&cfg.funds[0]).units, "12.4");
+        let text = std::fs::read_to_string(d.path()).unwrap();
+        assert!(text.contains("units = 12.4"), "{text}");
+        assert!(text.contains("# keep this"));
+        d.set_units(&isin, None).unwrap();
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.funds[0].units, None);
+        assert!(!std::fs::read_to_string(d.path()).unwrap().contains("units"));
+    }
+
+    #[test]
+    fn set_units_on_a_missing_fund_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        assert!(d.set_units(&"SE0000538944".parse().unwrap(), Some(1.0)).is_err());
+    }
+
+    #[test]
+    fn units_in_the_fund_form_are_checked_and_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        let mut f = FundEntry::from_config(&d.config().unwrap().funds[0]);
+        f.units = "abc".into();
+        assert!(f.check().unwrap_err().starts_with("units: "));
+        f.units = "3,5".into();
+        d.upsert_fund(&f, None).unwrap();
+        assert_eq!(d.save().unwrap().funds[0].units, Some(3.5));
+    }
 
     fn doc(dir: &tempfile::TempDir) -> ConfigDocument {
         let path = dir.path().join("fondkoll.toml");

@@ -44,7 +44,7 @@ impl fmt::Debug for Secret {
 
 /// One credential: the environment variable to read, with an optional
 /// value in the file as fallback.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialConfig {
     /// Environment variable holding the value.
@@ -75,7 +75,7 @@ impl CredentialConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiConfig {
     /// Optional; raises OpenFIGI rate limits. Default variable `OPENFIGI_API_KEY`.
@@ -98,7 +98,7 @@ pub struct Credentials {
     pub eodhd_key: Option<Secret>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
     /// Holdings sources tried in order.
@@ -170,7 +170,7 @@ impl Default for UpdateConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FundConfig {
     pub isin: Isin,
@@ -201,6 +201,9 @@ pub struct FundConfig {
     /// Identifier → symbol overrides for this fund's holdings.
     #[serde(default)]
     pub ticker_overrides: BTreeMap<String, Symbol>,
+    /// How many units of the fund you own; the window shows its value and
+    /// today's gain from it.
+    pub units: Option<f64>,
 }
 
 fn default_valuation() -> ValuationPoint {
@@ -247,7 +250,7 @@ impl Language {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The file format's version ([`CONFIG_VERSION`]), written by the Settings
@@ -339,6 +342,19 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The same config apart from how many units of each fund you own: the
+    /// engine can then take the new units without starting over.
+    pub fn same_except_units(&self, other: &Config) -> bool {
+        let without = |c: &Config| {
+            let mut c = c.clone();
+            for f in &mut c.funds {
+                f.units = None;
+            }
+            c
+        };
+        without(self) == without(other)
+    }
+
     pub fn from_toml(text: &str) -> Result<Self> {
         let cfg: Config = toml::from_str(text).map_err(|e| DataError::Config(e.to_string()))?;
         cfg.validate()?;
@@ -390,6 +406,12 @@ impl Config {
             }
             if f.name.trim().is_empty() {
                 return Err(DataError::Config(format!("fund {} needs a name", f.isin)));
+            }
+            if f.units.is_some_and(|u| !u.is_finite() || u <= 0.0) {
+                return Err(DataError::Config(format!(
+                    "fund {}: units must be a positive number",
+                    f.isin
+                )));
             }
             for key in f.ticker_overrides.keys() {
                 parse_override_key(key)?;
@@ -553,6 +575,25 @@ mod tests {
     use super::*;
 
     const EXAMPLE: &str = include_str!("../../../config/fondkoll.example.toml");
+
+    #[test]
+    fn same_except_units_ignores_only_units() {
+        let base = "[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\n";
+        let a = Config::from_toml(base).unwrap();
+        let b = Config::from_toml(&format!("{base}units = 12.4\n")).unwrap();
+        assert!(a.same_except_units(&b));
+        assert!(b.same_except_units(&a));
+        let renamed = Config::from_toml(&base.replace("Tech", "Teknik")).unwrap();
+        assert!(!a.same_except_units(&renamed));
+        let faster = Config::from_toml(&format!("refresh_seconds = 30\n{base}")).unwrap();
+        assert!(!a.same_except_units(&faster));
+    }
+
+    #[test]
+    fn negative_units_in_the_file_are_refused() {
+        let e = Config::from_toml("[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\nunits = -1\n").unwrap_err();
+        assert!(e.to_string().contains("SE0000709123"), "{e}");
+    }
 
     #[test]
     fn example_config_parses() {
