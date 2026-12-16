@@ -53,7 +53,7 @@ use crate::model::{self, FxFix, MIN_MODEL_R2, ModelContext};
 use crate::pricing::{self, HistoricalPrices, LivePrices, PriceView as _, ReferenceData};
 use crate::view::{
     AccuracyView, EngineStatus, EstimateView, FundView, HoldingsInfo, ModelInfo, NavInfo, Snapshot, ValuationFitView,
-    ValuationWindow,
+    ValuationWindow, owned_view, portfolio_view,
 };
 use crate::{Alert, AlertSink};
 
@@ -290,6 +290,23 @@ impl Engine {
         &mut self.status
     }
 
+    /// The config the engine runs with.
+    pub(crate) fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    /// Take how many units of each fund you own from `cfg` (by ISIN),
+    /// leaving everything else as it is.
+    pub fn set_units(&mut self, cfg: &Config) {
+        let units = |isin: &Isin| cfg.funds.iter().find(|f| f.isin == *isin).and_then(|f| f.units);
+        for f in &mut self.cfg.funds {
+            f.units = units(&f.isin);
+        }
+        for f in &mut self.funds {
+            f.cfg.units = units(&f.cfg.isin);
+        }
+    }
+
     fn error(&mut self, msg: String) {
         tracing::warn!("{msg}");
         self.status.errors.push(format!("{} {msg}", Utc::now().format("%H:%M")));
@@ -415,7 +432,7 @@ impl Engine {
                     .model
                     .as_ref()
                     .is_some_and(|m| f.snapshot.is_none() || m.model.r_squared >= MIN_MODEL_R2);
-                FundView {
+                let mut view = FundView {
                     isin: f.spec.isin,
                     name: f.spec.name.clone(),
                     nav_currency: f.spec.nav_currency,
@@ -452,10 +469,22 @@ impl Engine {
                         current: f.setting(),
                         fit: fit.clone(),
                     }),
-                }
+                    owned: None,
+                    unit_price: None,
+                };
+                let rate = self.fx_now.rate(f.spec.nav_currency, self.cfg.base_currency);
+                let (returns, stored) = match (&view.estimate, view.stored_estimate()) {
+                    (Some(e), _) => (Some((e.nav_return, e.base_return)), false),
+                    (None, Some(p)) => (Some((p.nav_return, p.base_return)), true),
+                    (None, None) => (None, false),
+                };
+                view.owned = owned_view(f.cfg.units, view.last_nav.as_ref(), rate, returns, stored);
+                view.unit_price = view.last_nav.as_ref().zip(rate).map(|(n, r)| n.value * r);
+                view
             })
-            .collect();
+            .collect::<Vec<_>>();
         Snapshot {
+            portfolio: portfolio_view(&funds),
             funds,
             benchmarks: self.cfg.benchmarks.iter().map(ToString::to_string).collect(),
             status: EngineStatus {
@@ -608,6 +637,62 @@ mod tests {
         let stored = f.stored_estimate().expect("the last point since the valuation point");
         assert_eq!(stored.ts, t("2026-12-15T10:00:00Z"));
         assert_eq!(f.series.len(), 2, "the point before the valuation point is not today's");
+    }
+
+    #[test]
+    fn set_units_keeps_the_estimate() {
+        use fondkoll_core::NavPoint;
+        use fondkoll_data::{IntradayPoint, ResidualPart};
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "data_dir = \"{}\"\n[[fund]]\nisin = \"SE0000538944\"\nname = \"Tech\"\nvaluation_point = \"16:00 Europe/Stockholm\"\n",
+            dir.path().display().to_string().replace('\\', "/")
+        );
+        let cfg = Config::from_toml(&toml).unwrap();
+        let mut e = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());
+        let isin: Isin = "SE0000538944".parse().unwrap();
+        let nav = NavPoint {
+            date: "2026-12-14".parse().unwrap(),
+            value: 101.0,
+            currency: Currency::SEK,
+        };
+        e.sources.store.put_navs(&isin, "test", &[nav]).unwrap();
+        let point = IntradayPoint {
+            ts: t("2026-12-15T10:00:00Z"),
+            nav_return: 0.02,
+            base_return: 0.02,
+            fx_return: 0.0,
+            coverage: 0.95,
+            confidence: 0.7,
+            backfilled: false,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        e.sources.store.put_intraday(&isin, &[point]).unwrap();
+        e.show_stored(t("2026-12-15T11:00:00Z"), &|_| {});
+
+        let s = e.snapshot(t("2026-12-15T11:00:00Z"));
+        assert!(s.funds[0].owned.is_none());
+        assert!(s.portfolio.is_none());
+
+        let with_units = Config::from_toml(&format!("{toml}units = 10\n")).unwrap();
+        assert!(e.config().same_except_units(&with_units));
+        e.set_units(&with_units);
+
+        let s = e.snapshot(t("2026-12-15T11:00:00Z"));
+        let f = &s.funds[0];
+        assert!(f.stored_estimate().is_some(), "the stored estimate is kept");
+        let o = f.owned.as_ref().expect("units given");
+        assert_eq!(o.units, 10.0);
+        assert!((o.value_then.unwrap() - 1010.0).abs() < 1e-6);
+        assert!((o.gain.unwrap() - 20.2).abs() < 1e-6);
+        assert!(o.stored);
+        assert!((f.unit_price.unwrap() - 101.0).abs() < 1e-9);
+        let p = s.portfolio.as_ref().unwrap();
+        assert_eq!((p.covered, p.owned), (1, 1));
+        assert!(p.stored);
+        assert_eq!(e.config().funds[0].units, Some(10.0));
     }
 
     #[test]

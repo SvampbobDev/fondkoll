@@ -197,6 +197,8 @@ mod tests {
             model: None,
             accuracy: None,
             valuation_fit: None,
+            owned: None,
+            unit_price: None,
         }
     }
 

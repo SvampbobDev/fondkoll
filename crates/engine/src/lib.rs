@@ -27,8 +27,9 @@ pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
 pub use health::{SourceHealth, SourceRole};
 pub use updater::{UpdateState, Updater};
 pub use view::{
-    AccuracyView, EngineStatus, EstimateView, FundView, HoldingView, HoldingsInfo, ModelInfo, NavInfo, Region,
-    ResidualView, Snapshot, ValuationFitView, ValuationWindow, daily_currency_key,
+    AccuracyView, EngineStatus, EstimateView, FundView, HoldingView, HoldingsInfo, ModelInfo, NavInfo, OwnedView,
+    PortfolioView, Region, ResidualView, Snapshot, ValuationFitView, ValuationWindow, daily_currency_key, owned_view,
+    portfolio_view,
 };
 
 /// Requests from the UI.
@@ -183,9 +184,19 @@ async fn run(
         publish(Arc::new(engine.snapshot(Utc::now())));
         loop {
             let now = Utc::now();
+            // A new config that only changes how many units you own is taken
+            // in place: the estimate stays and the money shows at once (an
+            // update that was running is started again).
             let outcome = tokio::select! {
                 o = engine.step(now, &publish) => o,
-                r = configs.changed() => if r.is_err() { return } else { continue 'engines },
+                r = configs.changed() => if r.is_err() {
+                    return
+                } else if take_units(&mut engine, &mut configs) {
+                    publish(Arc::new(engine.snapshot(Utc::now())));
+                    continue
+                } else {
+                    continue 'engines
+                },
             };
             let next = engine.next_run(Utc::now(), outcome);
             engine.status_mut().next_update = Some(next);
@@ -193,7 +204,13 @@ async fn run(
             let wait = (next - Utc::now()).to_std().unwrap_or_default();
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
-                r = configs.changed() => if r.is_err() { return } else { continue 'engines },
+                r = configs.changed() => if r.is_err() {
+                    return
+                } else if take_units(&mut engine, &mut configs) {
+                    publish(Arc::new(engine.snapshot(Utc::now())));
+                } else {
+                    continue 'engines
+                },
                 cmd = commands.recv() => match cmd {
                     Some(Command::Refresh) => {}
                     Some(Command::Shutdown) | None => return,
@@ -201,6 +218,19 @@ async fn run(
             }
         }
     }
+}
+
+/// If the new config in `configs` differs from the engine's only in how many
+/// units of each fund you own, give the engine the new units and return
+/// true; otherwise false (the engine must start over).
+fn take_units(engine: &mut Engine, configs: &mut watch::Receiver<(Arc<Config>, Option<String>)>) -> bool {
+    let (cfg, note) = configs.borrow_and_update().clone();
+    if !engine.config().same_except_units(&cfg) {
+        return false;
+    }
+    engine.set_units(&cfg);
+    engine.status_mut().config_note = note;
+    true
 }
 
 /// Run updates until all symbols are resolved and one full estimate is

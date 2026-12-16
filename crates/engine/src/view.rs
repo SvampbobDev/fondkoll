@@ -18,6 +18,8 @@ pub struct Snapshot {
     /// Configured benchmark symbols for the History tab.
     pub benchmarks: Vec<String>,
     pub status: EngineStatus,
+    /// Everything you own together; `None` when no fund has an amount.
+    pub portfolio: Option<PortfolioView>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -61,6 +63,92 @@ pub struct FundView {
     pub accuracy: Option<AccuracyView>,
     /// Candidate valuation points tested against the published NAVs.
     pub valuation_fit: Option<ValuationFitView>,
+    /// How much of the fund you own; `None` when no amount is set.
+    pub owned: Option<OwnedView>,
+    /// The latest official price in the base currency at today's rate: what
+    /// one unit is worth, for turning an amount in money into units.
+    pub unit_price: Option<f64>,
+}
+
+/// How much of a fund you own, in the base currency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnedView {
+    pub units: f64,
+    /// Worth at the official price the estimate is measured from; `None`
+    /// without a price or an exchange rate.
+    pub value_then: Option<f64>,
+    /// `value_then` plus today's gain (just `value_then` without a gain).
+    pub value_now: Option<f64>,
+    /// Today's gain or loss.
+    pub gain: Option<f64>,
+    /// The gain comes from a stored estimate (marked like the percent).
+    pub stored: bool,
+}
+
+/// Every fund you own, together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortfolioView {
+    /// Today's gain or loss of the funds that have one.
+    pub gain: Option<f64>,
+    /// `gain` as a share of what those funds were worth then.
+    pub change: Option<f64>,
+    /// What the funds with a value were worth then.
+    pub value_then: f64,
+    /// Funds with a gain.
+    pub covered: usize,
+    /// Funds with an amount.
+    pub owned: usize,
+    /// Some counted gain comes from a stored estimate.
+    pub stored: bool,
+}
+
+/// What `units` of a fund are worth: at `last_nav`, converted at `rate_now`
+/// (base currency per unit of the NAV's), moved by the estimate's
+/// `returns` (in the NAV currency, in the base currency).
+pub fn owned_view(
+    units: Option<f64>,
+    last_nav: Option<&NavInfo>,
+    rate_now: Option<f64>,
+    returns: Option<(f64, f64)>,
+    stored: bool,
+) -> Option<OwnedView> {
+    let units = units?;
+    let p = last_nav
+        .zip(rate_now)
+        .map(|(n, rate)| fondkoll_core::portfolio::position(units, n.value, rate, returns));
+    Some(OwnedView {
+        units,
+        value_then: p.map(|p| p.value_then),
+        value_now: p.map(|p| p.value_then + p.gain.unwrap_or(0.0)),
+        gain: p.and_then(|p| p.gain),
+        stored: stored && p.is_some_and(|p| p.gain.is_some()),
+    })
+}
+
+/// The funds you own, together; `None` when no fund has an amount.
+pub fn portfolio_view(funds: &[FundView]) -> Option<PortfolioView> {
+    let owned: Vec<&OwnedView> = funds.iter().filter_map(|f| f.owned.as_ref()).collect();
+    if owned.is_empty() {
+        return None;
+    }
+    let positions: Vec<fondkoll_core::Position> = owned
+        .iter()
+        .filter_map(|o| {
+            o.value_then.map(|v| fondkoll_core::Position {
+                value_then: v,
+                gain: o.gain,
+            })
+        })
+        .collect();
+    let t = fondkoll_core::portfolio::total(&positions);
+    Some(PortfolioView {
+        gain: t.and_then(|t| t.gain),
+        change: t.and_then(|t| t.change),
+        value_then: t.map_or(0.0, |t| t.value_then),
+        covered: t.map_or(0, |t| t.covered),
+        owned: owned.len(),
+        stored: owned.iter().any(|o| o.stored),
+    })
 }
 
 impl FundView {
@@ -268,4 +356,103 @@ impl Region {
 /// History tab reads it to convert benchmarks).
 pub fn daily_currency_key(symbol: &fondkoll_core::Symbol) -> String {
     format!("daily_ccy:{symbol}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nav(value: f64, currency: Currency) -> NavInfo {
+        NavInfo {
+            date: "2026-12-14".parse().unwrap(),
+            value,
+            currency,
+            source_id: None,
+            change: None,
+        }
+    }
+
+    fn fund(owned: Option<OwnedView>) -> FundView {
+        FundView {
+            isin: "SE0000538944".parse().unwrap(),
+            name: "Tech".into(),
+            nav_currency: Currency::SEK,
+            base_currency: Currency::SEK,
+            hedged: false,
+            holdings: None,
+            reference: None,
+            next_valuation: None,
+            estimate: None,
+            series: Vec::new(),
+            problem: None,
+            last_nav: None,
+            model: None,
+            accuracy: None,
+            valuation_fit: None,
+            owned,
+            unit_price: None,
+        }
+    }
+
+    #[test]
+    fn owned_view_without_rate_shows_units_only() {
+        let o = owned_view(
+            Some(2.0),
+            Some(&nav(50.0, Currency::USD)),
+            None,
+            Some((0.01, 0.02)),
+            false,
+        )
+        .unwrap();
+        assert_eq!(o.units, 2.0);
+        assert_eq!((o.value_then, o.value_now, o.gain), (None, None, None));
+    }
+
+    #[test]
+    fn owned_view_from_stored_estimate_is_marked() {
+        let o = owned_view(
+            Some(10.0),
+            Some(&nav(100.0, Currency::SEK)),
+            Some(1.0),
+            Some((0.02, 0.02)),
+            true,
+        )
+        .unwrap();
+        assert!(o.stored);
+        assert!((o.value_now.unwrap() - 1020.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn owned_view_before_an_estimate_has_a_value_and_no_gain() {
+        let o = owned_view(Some(10.0), Some(&nav(100.0, Currency::SEK)), Some(1.0), None, false).unwrap();
+        assert_eq!(o.gain, None);
+        assert_eq!(o.value_now, Some(1000.0));
+    }
+
+    #[test]
+    fn owned_view_needs_units() {
+        assert!(owned_view(None, Some(&nav(100.0, Currency::SEK)), Some(1.0), None, false).is_none());
+    }
+
+    #[test]
+    fn portfolio_view_counts_owned_funds() {
+        let n = nav(100.0, Currency::SEK);
+        let funds = [
+            fund(owned_view(Some(10.0), Some(&n), Some(1.0), Some((0.02, 0.02)), false)),
+            fund(owned_view(Some(1.0), Some(&n), Some(1.0), None, false)),
+            fund(owned_view(
+                Some(1.0),
+                Some(&nav(50.0, Currency::USD)),
+                None,
+                None,
+                false,
+            )),
+            fund(None),
+        ];
+        let p = portfolio_view(&funds).unwrap();
+        assert_eq!((p.covered, p.owned), (1, 3));
+        assert!((p.gain.unwrap() - 20.0).abs() < 1e-9);
+        assert!(!p.stored);
+        assert!(portfolio_view(&[fund(None)]).is_none());
+    }
 }
