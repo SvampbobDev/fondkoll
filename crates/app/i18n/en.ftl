@@ -129,6 +129,7 @@ update-no-notes = No release notes
 ## Fund header (header.rs)
 
 how-title = How is this worked out?
+today-breakdown-title = What today's move is made of
 header-hedged = Currency-hedged
 header-no-estimate = No estimate yet
 header-since = { $day ->
@@ -375,6 +376,7 @@ settings-move-down = Move down
 settings-edit = Edit
 settings-remove = Remove
 settings-removed = Removed { $name }. Click Save and apply to confirm.
+settings-fund-gone = { $isin } is no longer in { $path }.
 settings-add-fund = Add a fund
 settings-add-fund-help = Search Avanza by name or ISIN, or enter the details yourself.
 settings-search-hint = e.g. Robur Technology or SE0000538944

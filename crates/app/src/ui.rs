@@ -281,9 +281,12 @@ impl eframe::App for FondkollApp {
             });
         });
         let ctx = ui.ctx().clone();
-        // With no funds the search is already in the middle of the window.
+        // With no funds the search is already in the middle of the window:
+        // Add fund puts the cursor there instead.
         if no_funds {
-            self.quick_add.window_open = false;
+            if std::mem::take(&mut self.quick_add.window_open) {
+                self.quick_add.focus();
+            }
         } else if let Some(e) = self.quick_add.window(&ctx, &self.engine) {
             event = Some(e);
         }
@@ -301,7 +304,7 @@ impl FondkollApp {
             Some(QuickAddEvent::Added(isin)) => {
                 self.selected = Some(isin);
                 self.tab = DetailTab::Today;
-                self.settings.reload_if_open(&self.engine);
+                self.settings.fund_added(&self.engine, &isin);
             }
             Some(QuickAddEvent::AlreadyListed(isin)) => {
                 self.selected = Some(isin);
@@ -432,7 +435,7 @@ fn today(ui: &mut Ui, f: &FundView) {
 
 /// Today's breakdowns, behind the disclosure.
 fn how_today(ui: &mut Ui, f: &FundView, e: &EstimateView) {
-    egui::CollapsingHeader::new(t!("how-title"))
+    egui::CollapsingHeader::new(t!("today-breakdown-title"))
         .id_salt("how-today")
         .show(ui, |ui| breakdowns(ui, f, e));
 }

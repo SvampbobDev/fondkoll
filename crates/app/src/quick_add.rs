@@ -103,8 +103,22 @@ impl QuickAdd {
             .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
             .collapsible(false)
             .show(ctx, |ui| event = self.show(ui, engine));
-        self.window_open = open && matches!(event, None | Some(QuickAddEvent::AlreadyListed(_)));
+        if !open || matches!(event, Some(QuickAddEvent::Added(_) | QuickAddEvent::ManualEntry)) {
+            self.close();
+        }
         event
+    }
+
+    /// Close the window and start afresh next time. A pick still running
+    /// finishes into the old lookup and is dropped, so a fund is never
+    /// added later by a window the user already closed.
+    pub(crate) fn close(&mut self) {
+        *self = QuickAdd::default();
+    }
+
+    /// Put the cursor in the box the next time it is drawn.
+    pub(crate) fn focus(&mut self) {
+        self.focused = false;
     }
 
     /// The question, the box, the results and the help lines, centred.
@@ -237,6 +251,22 @@ mod tests {
             valuation_point: "16:00 Europe/Stockholm".into(),
             ..FundEntry::default()
         }
+    }
+
+    #[test]
+    fn closing_forgets_a_pick_still_running() {
+        let mut q = QuickAdd {
+            window_open: true,
+            query: "robur".into(),
+            ..QuickAdd::default()
+        };
+        let running = q.lookup.state.clone();
+        q.close();
+        // The pick finishes after the window was closed.
+        running.lock().unwrap().picked = Some(entry("SE0000709123", "Ny Teknik"));
+        assert!(!q.window_open);
+        assert!(q.query.is_empty());
+        assert!(q.lookup.state.lock().unwrap().picked.is_none());
     }
 
     #[test]

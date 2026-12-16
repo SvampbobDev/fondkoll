@@ -240,7 +240,8 @@ fn details(ui: &mut Ui, f: &FundView) {
             "header-holdings",
             kind = kind_name(h.source_kind),
             source = &h.source_id,
-            date = locale::weekday_date(h.as_of),
+            // Holdings are often from the previous quarter, so with the year.
+            date = locale::long_date(h.as_of),
             positions = h.count,
             disclosed = share(h.disclosed_weight, 1),
             mapped = share(h.resolved_weight, 1)

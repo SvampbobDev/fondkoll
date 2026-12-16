@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fondkoll: today's fund move, before the NAV is out</title>
+  <title>Fondkoll: today's fund move, before the official price is out</title>
   <meta name="description" content="A free Windows app that estimates how much your mutual funds have moved today, from their holdings, live prices and exchange rates.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon.ico" sizes="any">
@@ -20,11 +20,11 @@
 
   <main>
     <section class="hero">
-      <h1>Today's fund move, before the NAV is out.</h1>
+      <h1>Today's fund move, before the official price is out.</h1>
       <p class="lede">
         Fondkoll is a free Windows app that estimates how much your mutual funds have moved today. It prices each
-        fund's holdings with live market data and exchange rates, and checks itself against the official NAV when the
-        fund publishes it.
+        fund's holdings with live market data and exchange rates, and checks itself against the fund's official price
+        (its NAV) when the fund publishes it.
       </p>
       <p class="get">
         <a class="button" href="https://github.com/SvampbobDev/fondkoll/releases/latest/download/fondkoll-setup-windows-x86_64.exe">Download for Windows</a>
@@ -33,7 +33,7 @@
 
       <figure class="day" aria-labelledby="day-caption">
         <svg class="chart" viewBox="0 0 1000 230" role="img"
-             aria-label="Example: an estimate that rises through the day to +1.42%, and a published NAV of +1.38%">
+             aria-label="Example: an estimate that rises through the day to +1.42%, and a published official price of +1.38%">
           <line class="zero" x1="0" y1="190" x2="1000" y2="190"/>
           <line class="wait" x1="500" y1="55" x2="750" y2="58"/>
           <polyline class="estimate" pathLength="1" points="
@@ -106,9 +106,9 @@
       <h2>Where the data comes from</h2>
       <p>
         Holdings come from Finansinspektionen's quarterly filings for Swedish funds, SEC filings and iShares for US
-        funds, Avanza, or your own files. Prices and exchange rates come from Yahoo Finance, and NAVs from Avanza,
-        Yahoo or your own files. A fund without published holdings is estimated from how it has followed index funds
-        in the past.
+        funds, Avanza, or your own files. Prices and exchange rates come from Yahoo Finance, and official prices
+        from Avanza, Yahoo or your own files. A fund without published holdings is estimated from how it has followed
+        index funds in the past.
       </p>
       <p>
         Everything runs on your own computer. There is no account, and your funds and history stay in a local file.

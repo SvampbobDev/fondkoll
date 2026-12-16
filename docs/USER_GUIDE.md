@@ -129,7 +129,7 @@ not running.
 | **Effect on the fund** | What it adds to the fund's move: share × its combined price and currency move. These are before tuning (see [How accurate](#how-accurate-tab)), so they can add up to slightly less or more than the headline. |
 | Last column | Where its price comes from, see [Where the price comes from](#where-the-price-comes-from). |
 
-**How is this worked out?** below the chart opens the breakdowns:
+**What today's move is made of** below the chart opens the breakdowns:
 
 - **Currency effect**: **Move in local prices** (the estimate as if no exchange rate had moved), **What exchange rates
   added** on top, the fund's currency against yours (when they differ), and **No exchange rate for**: currencies

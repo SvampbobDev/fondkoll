@@ -129,6 +129,7 @@ update-no-notes = Inga versionsanteckningar
 ## Fondens rubrik (header.rs)
 
 how-title = Hur räknas det ut?
+today-breakdown-title = Vad dagens rörelse består av
 header-hedged = Valutasäkrad
 header-no-estimate = Ingen uppskattning än
 header-since = { $day ->
@@ -375,6 +376,7 @@ settings-move-down = Flytta ned
 settings-edit = Redigera
 settings-remove = Ta bort
 settings-removed = { $name } borttagen. Klicka på Spara och använd för att bekräfta.
+settings-fund-gone = { $isin } finns inte längre i { $path }.
 settings-add-fund = Lägg till en fond
 settings-add-fund-help = Sök hos Avanza på namn eller ISIN, eller fyll i uppgifterna själv.
 settings-search-hint = t.ex. Robur Technology eller SE0000538944

@@ -237,6 +237,28 @@ impl Draft {
         })
     }
 
+    /// Take in a fund that something else (the quick search) saved to the
+    /// file while this draft was open, keeping the draft's own edits.
+    /// Saving the draft then keeps the fund.
+    fn take_added(&mut self, isin: &Isin) -> Result<(), String> {
+        let file = ConfigDocument::open(self.doc.path())
+            .and_then(|d| d.config())
+            .map_err(|e| e.to_string())?;
+        let Some(f) = file.funds.iter().find(|f| f.isin == *isin) else {
+            return Ok(());
+        };
+        let entry = FundEntry::from_config(f);
+        self.doc.upsert_fund(&entry, None).map_err(|e| e.to_string())?;
+        let listed = self
+            .funds
+            .iter()
+            .any(|(e, _)| e.isin.trim().eq_ignore_ascii_case(isin.as_str()));
+        if !listed {
+            self.funds.push((entry, Some(isin.to_string())));
+        }
+        Ok(())
+    }
+
     /// Apply what changed to a copy of the document and save it. Settings
     /// left as they were are not written, so the file stays as small as the
     /// user made it.
@@ -346,10 +368,17 @@ impl Settings {
         }
     }
 
-    /// Read the config again if the window is open, after something else
-    /// changed it.
-    pub fn reload_if_open(&mut self, engine: &EngineHandle) {
-        if self.open {
+    /// The quick search saved fund `isin`: show it here too, if the window
+    /// is open, without dropping edits not yet saved.
+    pub fn fund_added(&mut self, engine: &EngineHandle, isin: &Isin) {
+        if !self.open {
+            return;
+        }
+        let taken = self.draft.as_mut().map(|d| d.take_added(isin));
+        if !matches!(taken, Some(Ok(()))) {
+            if let Some(Err(e)) = taken {
+                tracing::warn!(error = %e, "could not add the new fund to the open settings; reloading them");
+            }
             self.open(engine);
         }
     }
@@ -375,11 +404,13 @@ impl Settings {
             .unwrap_or_else(ConfigDocument::default_path);
         let mut doc = ConfigDocument::open(&path).map_err(|e| e.to_string())?;
         let cfg = doc.config().map_err(|e| e.to_string())?;
-        let fund = cfg
-            .funds
-            .iter()
-            .find(|f| f.isin == *isin)
-            .ok_or_else(|| format!("{isin} is no longer in {}", path.display()))?;
+        let fund = cfg.funds.iter().find(|f| f.isin == *isin).ok_or_else(|| {
+            t!(
+                "settings-fund-gone",
+                isin = isin.to_string(),
+                path = path.display().to_string()
+            )
+        })?;
         let mut entry = FundEntry::from_config(fund);
         entry.valuation_point = c.valuation.to_string();
         entry.fx_fixing = c.fx_fixing.map(|f| f.to_string()).unwrap_or_default();
@@ -1168,6 +1199,36 @@ mod tests {
         let cfg = d.save().unwrap();
         assert_eq!(cfg.funds.len(), 1);
         assert_eq!(cfg.funds[0].name, "Tech");
+    }
+
+    #[test]
+    fn a_fund_added_elsewhere_joins_the_draft_and_keeps_its_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(
+            &path,
+            "# mine\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Ny Teknik\"\n",
+        )
+        .unwrap();
+        let mut d = Draft::load(path.clone()).unwrap();
+        d.refresh_seconds = 45;
+        // The quick search saves a fund while Settings is open.
+        let added = FundEntry {
+            isin: "SE0000538944".into(),
+            name: "Tech".into(),
+            ..FundEntry::default()
+        };
+        let mut doc = ConfigDocument::open(&path).unwrap();
+        doc.upsert_fund(&added, None).unwrap();
+        doc.save().unwrap();
+
+        d.take_added(&"SE0000538944".parse().unwrap()).unwrap();
+        assert_eq!(d.refresh_seconds, 45);
+        assert_eq!(d.funds.len(), 2);
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.refresh_seconds, 45);
+        assert_eq!(cfg.funds.len(), 2, "the added fund is kept");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# mine"));
     }
 
     #[test]
