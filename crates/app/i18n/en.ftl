@@ -71,6 +71,7 @@ owned-no-price = Enter units until the fund's first official price is in.
 owned-save-failed = Could not save the amount: { $error }
 portfolio-title = Your funds today
 portfolio-covered = { $covered } of { $owned } funds
+settings-fund-units = How much you own
 tab-today = Today
 tab-owns = What it owns
 tab-history = History

@@ -29,10 +29,17 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   `refresh()`, `reload(cfg, note)`, `config()` and `shutdown()`.
 * `run()` loops `Engine::step`, then sleeps until `Engine::next_run`: at once while there is more work (symbol
   resolution), `refresh_seconds` while a relevant market is open, otherwise until the next market open or valuation
-  instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine.
+  instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine, unless it
+  changes only how many units of a fund you own (`Config::same_except_units`): then `Engine::set_units` takes them
+  in place, a snapshot is published at once and the step runs again, so saving an amount never blanks an estimate.
 * The engine publishes an immutable `Snapshot` (`engine/src/view.rs`) after each phase and at the end of a step.
   **The UI reads the Snapshot.** To show something new, add it to `FundView`/`EngineStatus` and fill it in
   `Engine::snapshot` (`engine/src/engine.rs`).
+* What you own: `[[fund]] units`. `core/src/portfolio.rs` (`position`, `total`) works out a holding's value at the
+  official price the estimate is measured from (today's rate with the estimate's currency move taken back out) and
+  today's gain (`base_return` of the live or stored estimate). `owned_view` and `portfolio_view` in `view.rs` fill
+  `FundView::owned`, `FundView::unit_price` (one unit in the base currency, for amounts typed in money) and
+  `Snapshot::portfolio`. A fund whose currency has no rate yet shows units only.
 * The one exception is history, which is too large for every snapshot: the History tab (`app/src/history.rs`)
   reads the database through `Store::open_reader` (no migrations, `query_only`), caching results until
   `EngineStatus::last_update` changes. It needs the engine to have created the database first and retries if not.
@@ -239,6 +246,10 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   in one step by `add_fund` (`ConfigDocument::upsert_fund` + `save`, nothing written if its ISIN is listed), then
   `EngineHandle::reload`. Returns a `QuickAddEvent` that `ui.rs` acts on (select the fund, or open Settings on the
   manual form).
+* `app/src/owned.rs`: how much of a fund you own: the line in the fund's header (*You own 12,4 units · 15 760 kr ·
+  +233 kr today*) and its edit row (`AmountEdit`), typed as units or money (`to_units`), saved by `save_units`
+  (`ConfigDocument::set_units`, then `EngineHandle::reload`, taken in place). `Settings::units_saved` brings the new
+  amount into an open Settings window. The fund list's total is `fund_list::total`.
 * `app/src/sources.rs`: the Sources window (the top bar's sources dot): per source and role, calls, failures, last answer
   and last failure, from `EngineStatus::sources`.
 * `app/src/main.rs`: argument parsing, config loading, `--once`, `--export <folder>`.

@@ -13,6 +13,7 @@ use fondkoll_engine::EngineHandle;
 
 use crate::i18n::{LANGUAGES, Language};
 use crate::lookup::Lookup;
+use crate::owned::{AmountKind, to_units};
 
 const MUTED: Color32 = Color32::from_gray(150);
 const RED: Color32 = Color32::from_rgb(235, 90, 90);
@@ -107,6 +108,12 @@ struct FundEditor {
     source_keys: String,
     note: Option<String>,
     error: Option<String>,
+    /// Whether the amount you own is typed as units or as money.
+    units_kind: AmountKind,
+    /// What one unit is worth in your currency (for an amount in money).
+    unit_price: Option<f64>,
+    /// How your currency is written after an amount (`kr`).
+    base_word: String,
 }
 
 impl FundEditor {
@@ -127,6 +134,9 @@ impl FundEditor {
             index,
             note,
             error: None,
+            units_kind: AmountKind::Units,
+            unit_price: None,
+            base_word: String::new(),
         }
     }
 
@@ -144,6 +154,8 @@ impl FundEditor {
             keys.insert(k.trim().to_owned(), v.trim().to_owned());
         }
         e.source_keys = keys;
+        let units = to_units(&self.entry.units, self.units_kind, self.unit_price).map_err(|err| err.text())?;
+        e.units = units.map(|u| u.to_string()).unwrap_or_default();
         e.check()?;
         Ok(e)
     }
@@ -257,6 +269,24 @@ impl Draft {
             self.funds.push((entry, Some(isin.to_string())));
         }
         Ok(())
+    }
+
+    /// Take in an amount you own that something else (the fund's header)
+    /// saved to the file while this draft was open, keeping the draft's own
+    /// edits. Saving the draft then keeps it.
+    fn take_units(&mut self, isin: &Isin, units: Option<f64>) {
+        if let Err(e) = self.doc.set_units(isin, units) {
+            tracing::warn!(error = %e, "could not take the new amount into the open settings");
+        }
+        let text = units.map(|u| u.to_string()).unwrap_or_default();
+        for (entry, original) in &mut self.funds {
+            if original
+                .as_deref()
+                .is_some_and(|o| o.eq_ignore_ascii_case(isin.as_str()))
+            {
+                entry.units = text.clone();
+            }
+        }
     }
 
     /// Apply what changed to a copy of the document and save it. Settings
@@ -383,6 +413,14 @@ impl Settings {
         }
     }
 
+    /// The fund's header saved how much of `isin` you own: take it in, if the
+    /// window is open, without dropping edits not yet saved.
+    pub fn units_saved(&mut self, isin: &Isin, units: Option<f64>) {
+        if let Some(d) = self.draft.as_mut().filter(|_| self.open) {
+            d.take_units(isin, units);
+        }
+    }
+
     /// Open the window, reading the config the engine runs with.
     pub fn open(&mut self, engine: &EngineHandle) {
         let path = engine
@@ -474,6 +512,16 @@ impl Settings {
         });
         ui.separator();
         let tab = *tab;
+        if let Some(ed) = self.editor.as_mut() {
+            let isin = ed.entry.isin.trim().to_owned();
+            ed.unit_price = engine
+                .snapshot()
+                .funds
+                .iter()
+                .find(|f| f.isin.as_str().eq_ignore_ascii_case(&isin))
+                .and_then(|f| f.unit_price);
+            ed.base_word = crate::locale::currency_word(engine.config().base_currency);
+        }
         egui::ScrollArea::vertical()
             .max_height(ui.available_height() - 70.0)
             .auto_shrink([false, true])
@@ -748,6 +796,21 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
             ui.end_row();
             ui.label(t!("settings-hedged"));
             ui.checkbox(&mut ed.entry.hedged, t!("settings-hedged-check"));
+            ui.end_row();
+            ui.label(t!("settings-fund-units"));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut ed.entry.units).desired_width(110.0));
+                ui.selectable_value(&mut ed.units_kind, AmountKind::Units, t!("owned-kind-units"));
+                let base = ed.base_word.clone();
+                let money = ui.add_enabled(
+                    ed.unit_price.is_some(),
+                    egui::Button::selectable(ed.units_kind == AmountKind::Money, base),
+                );
+                if money.clicked() {
+                    ed.units_kind = AmountKind::Money;
+                }
+                money.on_disabled_hover_text(t!("owned-no-price"));
+            });
             ui.end_row();
         });
     if let Some(n) = &ed.note {
@@ -1229,6 +1292,46 @@ mod tests {
         assert_eq!(cfg.refresh_seconds, 45);
         assert_eq!(cfg.funds.len(), 2, "the added fund is kept");
         assert!(std::fs::read_to_string(&path).unwrap().contains("# mine"));
+    }
+
+    #[test]
+    fn units_saved_elsewhere_join_the_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(
+            &path,
+            "# mine\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Ny Teknik\"\n",
+        )
+        .unwrap();
+        let mut d = Draft::load(path.clone()).unwrap();
+        d.refresh_seconds = 45;
+        // The fund's header saves an amount while Settings is open.
+        let isin: Isin = "SE0000709123".parse().unwrap();
+        crate::owned::write_units(&path, &isin, Some(12.4)).unwrap();
+
+        d.take_units(&isin, Some(12.4));
+        assert_eq!(d.funds[0].0.units, "12.4");
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.refresh_seconds, 45);
+        assert_eq!(cfg.funds[0].units, Some(12.4), "the amount is kept");
+    }
+
+    #[test]
+    fn the_fund_form_turns_kr_into_units() {
+        let entry = FundEntry {
+            isin: "SE0000709123".into(),
+            name: "Ny Teknik".into(),
+            units: "2500".into(),
+            ..FundEntry::default()
+        };
+        let mut ed = FundEditor::new(entry, None, None);
+        ed.units_kind = AmountKind::Money;
+        assert_eq!(ed.finish().unwrap_err(), t!("owned-no-price"));
+        ed.unit_price = Some(1000.0);
+        assert_eq!(ed.finish().unwrap().units, "2.5");
+        ed.units_kind = AmountKind::Units;
+        ed.entry.units = "x".into();
+        assert_eq!(ed.finish().unwrap_err(), t!("owned-invalid"));
     }
 
     #[test]

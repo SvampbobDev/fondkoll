@@ -39,6 +39,28 @@ usually within half a minute. Fondkoll picks where its holdings and official pri
 set; you can change that later in **Settings → Funds**. A fund Avanza does not list can be added by ISIN there:
 click **Not on Avanza? Add it by ISIN in Settings**.
 
+## What you own
+
+Tell Fondkoll how much you own of a fund and it shows what today's move means in money. Under the fund's headline,
+click **Add how much you own**, type a number and choose **units** (*antal andelar* at your bank) or **kr** (the
+value your bank shows), then **Save**. An amount in kr is turned into units at the fund's latest official price and
+today's exchange rate, so afterwards it follows the price by itself; change it only when you buy or sell. Until a
+new fund's first official price is in, only units can be entered. Leave the box empty (or type 0) to remove the
+amount. The same field is in **Settings → Funds** when you edit a fund.
+
+The header then reads *You own 12,4 units · 15 760 kr · +233 kr today*: the units, what they are worth now (the
+last official price moved by today's estimate) and today's gain or loss. Each fund's row in the list shows the gain
+under its percent, and **Your funds today** at the top of the list adds them up, with the change in percent of what
+those funds were worth at their last official price. *2 of 3 funds* under it means some funds you own have no
+estimate yet, or no exchange rate yet, and are left out. While the estimates are saved ones from earlier (grey), the
+money is grey too.
+
+Between the time a fund's price is set and the time it is published (often overnight), the value is worked out from
+the previous official price, so it is off by that day's move until the new price comes out.
+
+The amounts are saved in your settings file (`units = 12.4` on the fund), so sharing that file shows how much you
+own.
+
 ## Top bar
 
 | Item | Meaning |
@@ -86,6 +108,8 @@ The header says what the estimate means in plain sentences:
   yours. It gives the move in the fund's own currency and how much of your move comes from the exchange rate. A fund
   full of US shares rises in kronor when the dollar strengthens, even if the shares are flat.
 - **Last official price**: the latest one published, its date and its change from the one before.
+- **You own …**: how much of the fund you own, its value and today's gain, with **Change**; or **Add how much you
+  own**. See [What you own](#what-you-own).
 - An amber line describes a problem with this fund, if there is one.
 
 **How is this worked out?** opens the details:
@@ -322,6 +346,7 @@ The fund editor has:
 | **Currency of the official price** | The currency the fund publishes its official price in. *your currency* means the same as yours. |
 | **Valuation point** | When the fund values its holdings. *16:00 Europe/Stockholm* prices everything at 16:00 Stockholm time. *close 23:00 Europe/Stockholm* uses each market's last closing price before 23:00, which suits funds that value at the close. The fund's prospectus states which applies; the How accurate tab tests which fits the official prices. |
 | **Currency-hedged** | Tick if the share class hedges currency risk; the holdings' currency moves are then left out. |
+| **How much you own** | Units, or an amount in kr turned into units at the latest official price; empty for none. See [What you own](#what-you-own). |
 
 Under **Advanced**:
 

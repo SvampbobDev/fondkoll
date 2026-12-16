@@ -71,6 +71,7 @@ owned-no-price = Ange andelar tills fondens första officiella kurs finns.
 owned-save-failed = Kunde inte spara beloppet: { $error }
 portfolio-title = Dina fonder i dag
 portfolio-covered = { $covered } av { $owned } fonder
+settings-fund-units = Hur mycket du äger
 tab-today = Idag
 tab-owns = Innehav
 tab-history = Historik

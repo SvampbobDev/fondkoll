@@ -15,9 +15,9 @@ its own.
     English by default and Swedish in Settings → General.
   * **First start — done.** With no funds the window asks *Which fund do you own?*; picking a result adds and saves
     the fund. Add fund in the top bar opens the same search.
-* **Portfolio — M.** Enter units or amount held per fund; show today's estimated gain/loss in the base currency
-  and a portfolio total. New `[[fund]] units` setting, the amount in the fund list and the fund's header, and a
-  total. After the redesign, since it places these in the new layout.
+* **Portfolio — done** (design: `docs/superpowers/specs/2026-12-16-portfolio-design.md`). Enter how much you own of
+  a fund, as units or kr, in its header or in Settings → Funds (`[[fund]] units`); the header, the fund list and a
+  total at the top of the list show today's gain or loss in your currency.
 
 ## 2. Measure before building
 

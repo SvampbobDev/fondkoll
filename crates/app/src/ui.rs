@@ -243,7 +243,10 @@ impl eframe::App for FondkollApp {
                 if let Some(f) = fund_list::selected(&listed, self.selected) {
                     if let Some(units) = crate::header::show(ui, f, &mut self.amount) {
                         match crate::owned::save_units(&self.engine, &f.isin, units) {
-                            Ok(_) => self.amount.close(),
+                            Ok(_) => {
+                                self.amount.close();
+                                self.settings.units_saved(&f.isin, units);
+                            }
                             Err(e) => self.amount.fail(t!("owned-save-failed", error = e)),
                         }
                     }
