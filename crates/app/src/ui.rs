@@ -281,7 +281,10 @@ impl eframe::App for FondkollApp {
             });
         });
         let ctx = ui.ctx().clone();
-        if let Some(e) = self.quick_add.window(&ctx, &self.engine) {
+        // With no funds the search is already in the middle of the window.
+        if no_funds {
+            self.quick_add.window_open = false;
+        } else if let Some(e) = self.quick_add.window(&ctx, &self.engine) {
             event = Some(e);
         }
         self.quick_added(event);
