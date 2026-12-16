@@ -360,7 +360,7 @@ Under **Advanced**:
 | **Exchange rate fixing** | When the fund converts foreign holdings to its own currency, if it uses a daily fixing such as 16:00 London. |
 | **Holdings sources, Official price sources** | Which sources to try for this fund, in order, instead of the defaults. |
 | **Index model** | Index funds or indexes for the index model, e.g. QQQ for a technology fund. Default ACWI (a world index fund). |
-| **Source keys** | The fund's id at a source, when the app cannot find it by ISIN, e.g. `avanza=363` or the iShares product page URL. |
+| **Source keys** | The fund's id at a source, when the app cannot find it by ISIN, e.g. `avanza=363` or a US fund's ticker for sec_nport. |
 
 ### General
 
@@ -383,7 +383,6 @@ The default order in which sources are tried for holdings and official prices, u
 |---|---|
 | **fi_se** | Finansinspektionen's quarterly filings, for Swedish funds. |
 | **sec_nport** | SEC N-PORT filings, for US funds. Needs the SEC contact in API keys. |
-| **ishares** | Holdings files from iShares, for US iShares ETFs. |
 | **manual** | Your own file, `<ISIN>.toml`, in the holdings folder. |
 | **avanza** | The top holdings and country mix from Avanza. |
 | **proxy** | No holdings: the fund is estimated from its index model only. |
@@ -393,7 +392,6 @@ The default order in which sources are tried for holdings and official prices, u
 | **avanza** | Funds sold in Sweden. |
 | **yahoo** | Yahoo Finance. `yahoo:SYMBOL` pins a symbol. |
 | **manual** | Your own file, `<ISIN>.csv`, in the official price folder. |
-| **eodhd** | EODHD, a paid service. Needs the EODHD key. |
 
 Swedish funds disclose their holdings quarterly, so the holdings can be up to a few months old. That is the main
 reason estimates miss, and what the tuning in the How accurate tab corrects for.
@@ -418,7 +416,6 @@ there the next time the app starts. Only a config file opened with `--config` ke
 - **OpenFIGI API key**: faster symbol lookups for funds with many holdings.
 - **SEC contact**: your name and email. The SEC requires programs to identify themselves; only needed for the
   sec_nport source.
-- **EODHD API key**: for the paid eodhd official price source.
 
 ## Words used in the app
 

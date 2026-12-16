@@ -5,7 +5,6 @@
 //! `source_keys` entry, the same as `source_keys = { yahoo = "..." }`.
 
 pub mod avanza;
-pub mod eodhd;
 pub mod manual;
 pub mod yahoo;
 
@@ -15,7 +14,6 @@ use chrono::NaiveDate;
 use fondkoll_core::NavPoint;
 
 pub use avanza::AvanzaNavSource;
-pub use eodhd::EodhdNavSource;
 pub use manual::ManualNavSource;
 pub use yahoo::YahooNavSource;
 

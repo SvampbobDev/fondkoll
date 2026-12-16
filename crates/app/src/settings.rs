@@ -22,15 +22,14 @@ const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
 const CURRENCIES: [&str; 10] = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "CHF", "JPY", "CAD", "AUD"];
 
 /// Holdings and official price sources, for the help text.
-const HOLDINGS_SOURCES: &[&str] = &["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"];
-const NAV_SOURCES: &[&str] = &["avanza", "yahoo", "manual", "eodhd"];
+const HOLDINGS_SOURCES: &[&str] = &["fi_se", "sec_nport", "manual", "avanza", "proxy"];
+const NAV_SOURCES: &[&str] = &["avanza", "yahoo", "manual"];
 
 /// What a holdings source is, for the help text.
 fn holdings_source_help(id: &str) -> String {
     match id {
         "fi_se" => t!("settings-src-fi-se"),
         "sec_nport" => t!("settings-src-sec-nport"),
-        "ishares" => t!("settings-src-ishares"),
         "manual" => t!("settings-src-manual-holdings"),
         "avanza" => t!("settings-src-avanza-holdings"),
         "proxy" => t!("settings-src-proxy"),
@@ -44,7 +43,6 @@ fn nav_source_help(id: &str) -> String {
         "avanza" => t!("settings-src-avanza-navs"),
         "yahoo" => t!("settings-src-yahoo"),
         "manual" => t!("settings-src-manual-navs"),
-        "eodhd" => t!("settings-src-eodhd"),
         _ => String::new(),
     }
 }
@@ -1034,7 +1032,6 @@ fn keys_tab(ui: &mut Ui, d: &mut Draft, show: &mut bool) {
         let (title, what) = match key {
             CredentialKey::OpenFigi => (t!("settings-key-openfigi"), t!("settings-key-openfigi-help")),
             CredentialKey::SecUserAgent => (t!("settings-key-sec"), t!("settings-key-sec-help")),
-            CredentialKey::Eodhd => (t!("settings-key-eodhd"), t!("settings-key-eodhd-help")),
         };
         ui.label(RichText::new(title).strong());
         ui.label(RichText::new(what).small().color(MUTED));

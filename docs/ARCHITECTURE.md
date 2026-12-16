@@ -189,8 +189,8 @@ All behind traits in `data/src/traits.rs`; registered in `Sources::from_config` 
 
 | Kind | Trait | Implementations (id) | Chain |
 |---|---|---|---|
-| Holdings | `HoldingsSource` | `fi_se`, `sec_nport`, `ishares`, `manual`, `avanza` (+ `proxy`, handled by the engine) | `HoldingsChain` (`data/src/chain.rs`) |
-| NAV | `NavSource` | `avanza`, `yahoo`, `manual`, `eodhd` | `NavChain` (`data/src/nav/mod.rs`) |
+| Holdings | `HoldingsSource` | `fi_se`, `sec_nport`, `manual`, `avanza` (+ `proxy`, handled by the engine) | `HoldingsChain` (`data/src/chain.rs`) |
+| NAV | `NavSource` | `avanza`, `yahoo`, `manual` | `NavChain` (`data/src/nav/mod.rs`) |
 | Symbols | `SymbolResolver` | Yahoo search, OpenFIGI (`data/src/resolve/`) | tried in order |
 | Prices, FX | `QuoteSource`, `FxSource` | Yahoo (`data/src/yahoo.rs`) | single |
 | Calendars | `MarketCalendar` | `TomlCalendar` | single |

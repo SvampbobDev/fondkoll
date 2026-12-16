@@ -134,7 +134,7 @@ where
     }
 }
 
-/// Query parameters whose values are credentials (EODHD's `api_token`, and
+/// Query parameters whose values are credentials (`api_token` and
 /// the usual names other APIs use).
 const SECRET_PARAMS: [&str; 6] = ["api_token", "apikey", "api_key", "token", "access_token", "key"];
 
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn credentials_in_urls_are_redacted() {
-        let mut u: Url = "https://eodhd.com/api/eod/X.EUFUND?api_token=s3cret&fmt=json&from=2026-01-01"
+        let mut u: Url = "https://api.example.com/eod/X?api_token=s3cret&fmt=json&from=2026-01-01"
             .parse()
             .unwrap();
         redact_url(&mut u);

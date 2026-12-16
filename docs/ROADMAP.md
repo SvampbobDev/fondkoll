@@ -18,6 +18,9 @@ its own.
 * **Portfolio — done** (design: `docs/superpowers/specs/2026-12-16-portfolio-design.md`). Enter how much you own of
   a fund, as units or kr, in its header or in Settings → Funds (`[[fund]] units`); the header, the fund list and a
   total at the top of the list show today's gain or loss in your currency.
+* **Better charts — M, design first.** The charts are hard to read and use today. Work out with the user what
+  should change before building: the day's estimate curve, the History tab's NAV and past-day charts, and known
+  flaws such as the last time label being cut off at the right edge.
 
 ## 2. Measure before building
 
@@ -29,27 +32,20 @@ These items are only worth building if a measurement shows they help.
   different dates has its own risks. First replay a few funds with the largest positions re-weighted from Avanza;
   build it only if the tracking error clearly drops.
 * **Bond holdings — S to measure, M to build.** Map bonds to duration/currency-matched bond ETFs instead of leaving
-  them untracked. Filings rarely carry the duration this needs. First check how much untracked bond weight the
-  configured funds actually have.
+  them untracked; mixed funds with bonds are common among Swedish savers. Filings rarely carry the duration this
+  needs. First check how much untracked bond weight a few common mixed funds have.
 
-## 3. When needed
+## 3. Last: review the whole codebase
 
-* **Engine texts in Swedish — M.** What the engine words itself is still English in both languages: problems and
-  status messages, the activity text in the top bar's hover, `FundView::problem`, the estimated part's method
-  (*regression on …*, *country proxies*) and the holdings source labels. Send them as data, as alerts already are,
-  and word them in the app.
-* **Fix mappings from the UI — M.** From the What it owns tab, set a ticker override or alternative listing for a
-  holding, written into `fondkoll.toml` through `ConfigDocument::set_mapping`. Today it takes a trip to Settings →
-  Symbol mappings (global) or the file (per fund).
-* **Older past days — M.** Curves exist for days the app ran plus the replay window (`REPLAY_DAYS`); hourly bars
-  could extend this to about two years at a coarser resolution. Low value: the History tab already has 10 years of
-  NAVs, and US hourly bars start at :30, which fits 16:00 valuation points poorly.
-* **More issuer holdings — M each.** SPDR, Vanguard and Xtrackers files, when a configured ETF or fund-of-funds
-  needs one.
-* **Morningstar NAVs (opt-in) — M.** Broadest coverage of non-Swedish share classes, but another unofficial source
-  that can break or change its terms. Only when a fund can get no NAV from Avanza or Yahoo; off by default.
+* **Whole-codebase review and clean-up — M.** Once every item above is done, review all crates with the superpowers
+  code-review skill (`superpowers:requesting-code-review`), not just one branch's diff. Write a detailed list of
+  improvements and optimizations (correctness, speed, simpler code, tests, docs), and remove what is no longer
+  needed: dead code, unused dependencies, settings and texts nothing reads, stale docs.
 
 ## Done
+
+* Fewer sources: iShares holdings (US-listed iShares ETFs, which Add fund cannot find) and EODHD NAVs (paid,
+  covered by Avanza and Yahoo) removed. Older settings files that name them still load; the names are dropped.
 
 * Website download: the download buttons get the installer (`fondkoll-setup-windows-x86_64.exe`); the plain
   program stays linked below them.

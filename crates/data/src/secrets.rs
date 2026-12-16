@@ -39,6 +39,19 @@ impl SystemStore {
     fn entry(&self, key: CredentialKey) -> Result<keyring::Entry> {
         keyring::Entry::new(&self.service, key.toml_key()).map_err(store_error)
     }
+
+    /// Delete keys saved for sources Fondkoll no longer has
+    /// ([`crate::config_doc::REMOVED_CREDENTIALS`]); missing ones are fine.
+    pub fn forget_removed(&self) {
+        for name in crate::config_doc::REMOVED_CREDENTIALS {
+            let result = keyring::Entry::new(&self.service, name).and_then(|e| e.delete_credential());
+            match result {
+                Ok(()) => tracing::info!("deleted the saved {name}, which nothing uses any more"),
+                Err(keyring::Error::NoEntry) => {}
+                Err(e) => tracing::warn!("{}", store_error(e)),
+            }
+        }
+    }
 }
 
 fn store_error(e: keyring::Error) -> DataError {
@@ -139,7 +152,7 @@ pub mod tests {
         let path = dir.path().join("fondkoll.toml");
         std::fs::write(
             &path,
-            "# keys\n[api]\nsec_user_agent = { env = \"MY_UA\", value = \"Jane jane@example.com\" }\neodhd_key = { value = \"abc\" }\n",
+            "# keys\n[api]\nsec_user_agent = { env = \"MY_UA\", value = \"Jane jane@example.com\" }\nopenfigi_key = { value = \"abc\" }\n",
         )
         .unwrap();
         let mut doc = ConfigDocument::open(&path).unwrap();
@@ -152,7 +165,7 @@ pub mod tests {
             store.get(CredentialKey::SecUserAgent).as_deref(),
             Some("Jane jane@example.com")
         );
-        assert_eq!(store.get(CredentialKey::Eodhd).as_deref(), Some("abc"));
+        assert_eq!(store.get(CredentialKey::OpenFigi).as_deref(), Some("abc"));
         assert_eq!(move_values_to_store(&mut doc, &store).unwrap(), 0);
     }
 
@@ -168,7 +181,7 @@ pub mod tests {
     #[ignore = "writes to Windows Credential Manager"]
     fn system_store_round_trip() {
         let store = SystemStore::new("fondkoll-test");
-        let key = CredentialKey::Eodhd;
+        let key = CredentialKey::OpenFigi;
         store.delete(key).unwrap();
         assert_eq!(store.get(key), None);
         store.set(key, "secret-value").unwrap();

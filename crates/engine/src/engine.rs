@@ -33,10 +33,10 @@ use fondkoll_core::{
 };
 use fondkoll_data::exchanges::by_yahoo_symbol;
 use fondkoll_data::holdings::{
-    AvanzaHoldingsSource, FiSwedenConfig, FiSwedenSource, ISharesSource, ManualHoldingsSource, SecNportSource,
+    AvanzaHoldingsSource, FiSwedenConfig, FiSwedenSource, ManualHoldingsSource, SecNportSource,
 };
 use fondkoll_data::http::{BROWSER_USER_AGENT, client};
-use fondkoll_data::nav::{AvanzaNavSource, EodhdNavSource, ManualNavSource, YahooNavSource};
+use fondkoll_data::nav::{AvanzaNavSource, ManualNavSource, YahooNavSource};
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::{INTRADAY_RANGE_DAYS, fx_symbol};
 use fondkoll_data::{
@@ -157,13 +157,10 @@ impl Sources {
         };
         let yahoo = Arc::new(YahooSource::new(http.clone()));
         let avanza = Arc::new(AvanzaClient::new(http.clone()));
-        let mut navs = NavChain::new()
+        let navs = NavChain::new()
             .with(nav(Arc::new(AvanzaNavSource::new(avanza.clone()))))
             .with(nav(Arc::new(YahooNavSource::new(yahoo.clone()))))
             .with(nav(Arc::new(ManualNavSource::new(cfg.navs_dir()))));
-        if let Some(key) = creds.eodhd_key {
-            navs = navs.with(nav(Arc::new(EodhdNavSource::new(http.clone(), key))));
-        }
         let quotes: Arc<dyn QuoteSource> = yahoo.clone();
         let fx: Arc<dyn FxSource> = yahoo;
         Ok(Sources {
@@ -177,7 +174,6 @@ impl Sources {
                     creds.sec_user_agent.map(|s| s.expose().to_owned()),
                     data_dir.join("cache"),
                 ))))
-                .with(held(Arc::new(ISharesSource::new(http.clone()))))
                 .with(held(Arc::new(ManualHoldingsSource::new(cfg.holdings_dir()))))
                 .with(held(Arc::new(AvanzaHoldingsSource::new(avanza)))),
             navs,

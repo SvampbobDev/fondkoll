@@ -103,6 +103,7 @@ fn move_keys_to_store(cfg: &Config) {
     let Some(store) = fondkoll_data::secrets::store_for(Some(path)) else {
         return;
     };
+    store.forget_removed();
     let result = fondkoll_data::ConfigDocument::open(path).and_then(|mut doc| {
         let n = fondkoll_data::secrets::move_values_to_store(&mut doc, &store)?;
         if n > 0 {

@@ -85,9 +85,6 @@ pub struct ApiConfig {
     /// `"Name name@example.com"`. Default variable `FONDKOLL_SEC_UA`.
     #[serde(default)]
     pub sec_user_agent: CredentialConfig,
-    /// Optional paid NAV source. Default variable `EODHD_API_KEY`.
-    #[serde(default)]
-    pub eodhd_key: CredentialConfig,
 }
 
 /// Credentials after reading the environment.
@@ -95,7 +92,6 @@ pub struct ApiConfig {
 pub struct Credentials {
     pub openfigi_key: Option<Secret>,
     pub sec_user_agent: Option<Secret>,
-    pub eodhd_key: Option<Secret>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -110,13 +106,13 @@ pub struct Defaults {
 }
 
 fn default_holdings() -> Vec<String> {
-    ["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"]
+    ["fi_se", "sec_nport", "manual", "avanza", "proxy"]
         .map(String::from)
         .to_vec()
 }
 
 fn default_nav() -> Vec<String> {
-    ["avanza", "yahoo", "manual", "eodhd"].map(String::from).to_vec()
+    ["avanza", "yahoo", "manual"].map(String::from).to_vec()
 }
 
 impl Default for Defaults {
@@ -359,7 +355,14 @@ impl Config {
     }
 
     pub fn from_toml(text: &str) -> Result<Self> {
-        let cfg: Config = toml::from_str(text).map_err(|e| DataError::Config(e.to_string()))?;
+        // Rewritten only when an older file names removed sources, so error
+        // positions otherwise point into the file as written.
+        let cleaned = text
+            .parse::<toml_edit::DocumentMut>()
+            .ok()
+            .and_then(|mut doc| crate::config_doc::drop_removed_sources(&mut doc).then(|| doc.to_string()));
+        let cfg: Config =
+            toml::from_str(cleaned.as_deref().unwrap_or(text)).map_err(|e| DataError::Config(e.to_string()))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -558,7 +561,6 @@ impl Config {
                 .api
                 .sec_user_agent
                 .resolve("FONDKOLL_SEC_UA", get_env, stored(K::SecUserAgent)),
-            eodhd_key: self.api.eodhd_key.resolve("EODHD_API_KEY", get_env, stored(K::Eodhd)),
         }
     }
 }
@@ -696,14 +698,16 @@ mod tests {
         .unwrap();
         let env = |k: &str| match k {
             "OPENFIGI_API_KEY" => Some("from-env".to_owned()),
-            "EODHD_API_KEY" => Some("  ".to_owned()),
+            "MY_SEC_UA" | "FONDKOLL_SEC_UA" => Some("  ".to_owned()),
             _ => None,
         };
         let c = cfg.credentials_with(&env, None);
         assert_eq!(c.openfigi_key.as_ref().unwrap().expose(), "from-env");
+        // A blank variable counts as unset, so the file's value is used.
         assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
-        assert!(c.eodhd_key.is_none()); // blank counts as unset
         assert!(!format!("{c:?}").contains("from-env"));
+        let bare = Config::from_toml("").unwrap();
+        assert!(bare.credentials_with(&env, None).sec_user_agent.is_none());
 
         // The credential store comes last: a value in the file is newer.
         let store = crate::secrets::tests::MemoryStore::default();
@@ -713,13 +717,42 @@ mod tests {
         let c = cfg.credentials_with(&env, Some(&store));
         assert_eq!(c.openfigi_key.as_ref().unwrap().expose(), "from-env");
         assert_eq!(c.sec_user_agent.as_ref().unwrap().expose(), "file ua");
-        store.set(crate::CredentialKey::Eodhd, "stored eodhd").unwrap();
-        let c = cfg.credentials_with(&env, Some(&store));
         assert_eq!(
-            c.eodhd_key.as_ref().unwrap().expose(),
-            "stored eodhd",
+            bare.credentials_with(&env, Some(&store))
+                .sec_user_agent
+                .unwrap()
+                .expose(),
+            "stored ua",
             "blank env, no file value"
         );
+    }
+
+    #[test]
+    fn files_naming_removed_sources_still_load() {
+        let cfg = Config::from_toml(
+            r#"
+            [api]
+            eodhd_key = { env = "EODHD_API_KEY" }
+            [defaults]
+            holdings = ["fi_se", "ishares", "avanza"]
+            nav = ["avanza", "eodhd:LU0099574567.EUFUND"]
+            [[fund]]
+            isin = "US4642872000"
+            name = "iShares Core S&P 500 ETF"
+            holdings = ["ishares"]
+            nav = ["yahoo:IVV"]
+            source_keys = { ishares = "https://www.ishares.com/us/products/239726", yahoo = "IVV" }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.defaults.holdings, ["fi_se", "avanza"]);
+        assert_eq!(cfg.defaults.nav, ["avanza"]);
+        let f = &cfg.funds[0];
+        assert_eq!(f.holdings, None, "an emptied order falls back to the default");
+        assert_eq!(cfg.holdings_order(f), ["fi_se", "avanza"]);
+        assert_eq!(f.nav.as_deref(), Some(&["yahoo:IVV".to_owned()][..]));
+        assert_eq!(f.source_keys.len(), 1);
+        assert_eq!(f.source_keys["yahoo"], "IVV");
     }
 
     #[test]

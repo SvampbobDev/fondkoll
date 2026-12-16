@@ -39,7 +39,6 @@ refresh_seconds = 60
 [api]
 openfigi_key = { env = "OPENFIGI_API_KEY" }    # raises OpenFIGI rate limits
 sec_user_agent = { env = "FONDKOLL_SEC_UA" }   # needed for SEC N-PORT; SEC asks for "Name email@example.com"
-eodhd_key = { env = "EODHD_API_KEY" }          # optional paid NAV source
 
 # New versions: checked at start and once a day; the app asks before installing.
 [update]
@@ -54,13 +53,12 @@ repo = "SvampbobDev/fondkoll"                 # GitHub releases to check
 # Source order used unless a fund says otherwise.
 #   fi_se      Swedish funds, Finansinspektionen quarterly filings
 #   sec_nport  US funds, SEC N-PORT filings (key: ticker or series id)
-#   ishares    US iShares ETFs, issuer CSV (key: product page URL)
 #   manual     <holdings_dir>/<ISIN>.toml
 #   avanza     top holdings + country mix from Avanza's fund guide
 #   proxy      no holdings: regression of NAV returns on `proxies`
 [defaults]
-holdings = ["fi_se", "sec_nport", "ishares", "manual", "avanza", "proxy"]
-nav = ["avanza", "yahoo", "manual", "eodhd"]
+holdings = ["fi_se", "sec_nport", "manual", "avanza", "proxy"]
+nav = ["avanza", "yahoo", "manual"]
 
 # Proxy symbols per country (ISO code, or "default"), replacing the bundled
 # table in config/proxies.toml for that country. Used for holdings whose
@@ -95,16 +93,6 @@ hedged = false
 # How many units you own; the window shows the value and today's gain. It can
 # also take an amount in kr and turns it into units.
 # units = 12.4
-
-# A US ETF with issuer holdings and Yahoo NAVs.
-# [[fund]]
-# isin = "US4642872000"
-# name = "iShares Core S&P 500 ETF"
-# nav_currency = "USD"
-# valuation_point = "16:00 America/New_York"
-# holdings = ["ishares"]
-# nav = ["yahoo:IVV"]
-# source_keys = { ishares = "https://www.ishares.com/us/products/239726/ishares-core-s-p-500-etf" }
 
 # A US mutual fund from SEC N-PORT (needs sec_user_agent).
 # [[fund]]

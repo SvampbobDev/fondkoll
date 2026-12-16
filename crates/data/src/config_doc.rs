@@ -14,26 +14,20 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Val
 use crate::config::{CONFIG_VERSION, Config, FundConfig};
 use crate::error::{DataError, Result};
 
-/// The three credentials in `[api]`.
+/// The two credentials in `[api]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialKey {
     OpenFigi,
     SecUserAgent,
-    Eodhd,
 }
 
 impl CredentialKey {
-    pub const ALL: [CredentialKey; 3] = [
-        CredentialKey::OpenFigi,
-        CredentialKey::SecUserAgent,
-        CredentialKey::Eodhd,
-    ];
+    pub const ALL: [CredentialKey; 2] = [CredentialKey::OpenFigi, CredentialKey::SecUserAgent];
 
     pub fn toml_key(self) -> &'static str {
         match self {
             CredentialKey::OpenFigi => "openfigi_key",
             CredentialKey::SecUserAgent => "sec_user_agent",
-            CredentialKey::Eodhd => "eodhd_key",
         }
     }
 
@@ -42,9 +36,67 @@ impl CredentialKey {
         match self {
             CredentialKey::OpenFigi => "OPENFIGI_API_KEY",
             CredentialKey::SecUserAgent => "FONDKOLL_SEC_UA",
-            CredentialKey::Eodhd => "EODHD_API_KEY",
         }
     }
+}
+
+/// Sources taken out of Fondkoll: iShares holdings and EODHD NAVs (0.7.0).
+/// Older files may still name them in source orders and `source_keys`.
+const REMOVED_SOURCES: [&str; 2] = ["ishares", "eodhd"];
+
+/// `[api]` keys of removed sources. Their Windows Credential Manager entries
+/// are deleted too ([`crate::secrets::SystemStore::forget_removed`]).
+pub const REMOVED_CREDENTIALS: [&str; 1] = ["eodhd_key"];
+
+/// Drop what older files say about removed sources, so they still load: the
+/// `[api]` keys, the entries in `holdings`/`nav` orders (an order left empty
+/// is removed, so the default applies) and the `source_keys` entries.
+/// Returns whether anything was dropped.
+pub(crate) fn drop_removed_sources(doc: &mut DocumentMut) -> bool {
+    let mut changed = false;
+    if let Some(api) = doc.get_mut("api").and_then(Item::as_table_like_mut) {
+        for key in REMOVED_CREDENTIALS {
+            changed |= api.remove(key).is_some();
+        }
+    }
+    if let Some(defaults) = doc.get_mut("defaults").and_then(Item::as_table_like_mut) {
+        changed |= drop_removed_from_orders(defaults);
+    }
+    if let Some(funds) = doc.get_mut("fund").and_then(Item::as_array_of_tables_mut) {
+        for fund in funds.iter_mut() {
+            changed |= drop_removed_from_orders(fund);
+            if let Some(keys) = fund.get_mut("source_keys").and_then(Item::as_table_like_mut) {
+                for id in REMOVED_SOURCES {
+                    changed |= keys.remove(id).is_some();
+                }
+            }
+        }
+    }
+    changed
+}
+
+fn drop_removed_from_orders(table: &mut dyn toml_edit::TableLike) -> bool {
+    let removed = |v: &Value| {
+        v.as_str().is_some_and(|entry| {
+            let id = entry.split_once(':').map_or(entry, |(id, _)| id);
+            REMOVED_SOURCES.contains(&id.trim())
+        })
+    };
+    let mut changed = false;
+    for key in ["holdings", "nav"] {
+        let Some(order) = table.get_mut(key).and_then(Item::as_array_mut) else {
+            continue;
+        };
+        let before = order.len();
+        order.retain(|v| !removed(v));
+        if order.len() != before {
+            changed = true;
+            if order.is_empty() {
+                table.remove(key);
+            }
+        }
+    }
+    changed
 }
 
 /// One credential as stored in the file.
@@ -214,14 +266,16 @@ pub struct ConfigDocument {
 
 impl ConfigDocument {
     /// Open `path`, or start an empty document if it does not exist yet.
+    /// Settings for removed sources are left out, so the next save drops them.
     pub fn open(path: &Path) -> Result<Self> {
-        let doc = match std::fs::read_to_string(path) {
+        let mut doc = match std::fs::read_to_string(path) {
             Ok(text) => text
                 .parse::<DocumentMut>()
                 .map_err(|e| DataError::Config(format!("{}: {e}", path.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => DocumentMut::new(),
             Err(e) => return Err(DataError::Config(format!("cannot read {}: {e}", path.display()))),
         };
+        drop_removed_sources(&mut doc);
         Ok(ConfigDocument {
             doc,
             path: path.to_owned(),
@@ -605,7 +659,7 @@ base_currency = "SEK"
 
 # Keys stay local.
 [api]
-eodhd_key = { env = "EODHD_API_KEY" }   # paid
+openfigi_key = { env = "OPENFIGI_API_KEY" }   # raises limits
 
 [[fund]]
 isin = "SE0000709123"
@@ -693,7 +747,7 @@ valuation_point = "close 23:00 Europe/Stockholm"
         let cfg = d.save().unwrap();
 
         let text = std::fs::read_to_string(d.path()).unwrap();
-        for kept in ["# My funds.", "# Keys stay local.", "# paid", "# keep this"] {
+        for kept in ["# My funds.", "# Keys stay local.", "# raises limits", "# keep this"] {
             assert!(text.contains(kept), "lost {kept:?} in\n{text}");
         }
         assert_eq!(cfg.refresh_seconds, 30);
@@ -804,7 +858,7 @@ valuation_point = "close 23:00 Europe/Stockholm"
     fn credentials_and_removal() {
         let dir = tempfile::tempdir().unwrap();
         let mut d = doc(&dir);
-        assert_eq!(d.credential(CredentialKey::Eodhd).env, "EODHD_API_KEY");
+        assert_eq!(d.credential(CredentialKey::OpenFigi).env, "OPENFIGI_API_KEY");
         d.set_credential(
             CredentialKey::SecUserAgent,
             &CredentialEntry {
@@ -812,7 +866,7 @@ valuation_point = "close 23:00 Europe/Stockholm"
                 value: "Test User test@example.org".into(),
             },
         );
-        d.set_credential(CredentialKey::Eodhd, &CredentialEntry::default());
+        d.set_credential(CredentialKey::OpenFigi, &CredentialEntry::default());
         assert!(d.remove_fund("SE0000709123"));
         assert!(!d.remove_fund("SE0000709123"));
         let cfg = d.config().unwrap();
@@ -821,7 +875,7 @@ valuation_point = "close 23:00 Europe/Stockholm"
             cfg.api.sec_user_agent.value.as_deref(),
             Some("Test User test@example.org")
         );
-        assert!(cfg.api.eodhd_key.env.is_none());
+        assert!(cfg.api.openfigi_key.env.is_none());
     }
 
     #[test]

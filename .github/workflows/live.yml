@@ -1,4 +1,4 @@
-# Runs the live tests against the real data sources once a week: Yahoo, Avanza, Finansinspektionen, iShares,
+# Runs the live tests against the real data sources once a week: Yahoo, Avanza, Finansinspektionen,
 # OpenFIGI and, if the repository has a FONDKOLL_SEC_UA secret ("Name email@example.com"), the SEC. Yahoo and Avanza
 # are unofficial endpoints; this finds a changed response format before users see missing data. GitHub emails the
 # repository owner when a scheduled run fails. Run it by hand from the Actions tab after changing a source.

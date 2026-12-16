@@ -19,8 +19,8 @@ estimates.
 - **Settings window** to add funds (with search), choose data sources and enter API keys.
 - **Updates**: the app checks for new releases and installs one when you click Update.
 
-Holdings come from Finansinspektionen (Swedish funds), SEC N-PORT filings and iShares (US funds), Avanza or your own
-files. Prices and FX come from Yahoo Finance; NAVs from Avanza, Yahoo or your own files. Funds without holdings are
+Holdings come from Finansinspektionen (Swedish funds), SEC N-PORT filings (US funds), Avanza or your own files.
+Prices and FX come from Yahoo Finance; NAVs from Avanza, Yahoo or your own files. Funds without holdings are
 estimated from a regression on index ETFs.
 
 ## Getting started
