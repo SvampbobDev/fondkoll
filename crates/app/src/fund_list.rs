@@ -229,7 +229,7 @@ fn row_content(ui: &mut Ui, f: &FundView) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
     use fondkoll_core::{Currency, Isin};
@@ -239,7 +239,7 @@ mod tests {
     const ISINS: [&str; 4] = ["SE0000709123", "SE0000538944", "US4642872000", "IE00B4L5Y983"];
 
     /// A fund whose only figure is a stored move (none: no estimate yet).
-    fn fund(i: usize, name: &str, base_return: Option<f64>) -> FundView {
+    pub(crate) fn fund(i: usize, name: &str, base_return: Option<f64>) -> FundView {
         FundView {
             isin: ISINS[i].parse().unwrap(),
             name: name.to_owned(),

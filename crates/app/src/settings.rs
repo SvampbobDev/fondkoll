@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, RichText, Ui};
 use fondkoll_core::{Candidate, Currency, Isin};
 use fondkoll_data::secrets::{self, SecretStore};
-use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry};
+use fondkoll_data::{Config, ConfigDocument, CredentialEntry, CredentialKey, FundEntry, parse_units};
 use fondkoll_engine::EngineHandle;
 
-use crate::i18n::{LANGUAGES, Language};
+use crate::i18n::{LANGUAGES, Language, language};
 use crate::lookup::Lookup;
-use crate::owned::{AmountKind, to_units};
+use crate::owned::{AmountKind, to_units, units_text};
 
 const MUTED: Color32 = Color32::from_gray(150);
 const RED: Color32 = Color32::from_rgb(235, 90, 90);
@@ -117,7 +117,10 @@ struct FundEditor {
 }
 
 impl FundEditor {
-    fn new(entry: FundEntry, index: Option<usize>, note: Option<String>) -> Self {
+    fn new(mut entry: FundEntry, index: Option<usize>, note: Option<String>) -> Self {
+        if let Ok(Some(u)) = parse_units(&entry.units) {
+            entry.units = units_text(language(), u);
+        }
         FundEditor {
             default_holdings: entry.holdings.is_none(),
             holdings: entry.holdings.as_deref().map(join).unwrap_or_default(),

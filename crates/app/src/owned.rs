@@ -46,8 +46,9 @@ pub(crate) fn to_units(text: &str, kind: AmountKind, unit_price: Option<f64>) ->
     match (n, kind) {
         (None, _) => Ok(None),
         (Some(u), AmountKind::Units) => Ok(Some(u)),
+        // Four decimals of a unit: within a few öre, and what banks show.
         (Some(m), AmountKind::Money) => match unit_price.filter(|p| *p > 0.0) {
-            Some(p) => Ok(Some(m / p)),
+            Some(p) => Ok(Some((m / p * 10_000.0).round() / 10_000.0)),
             None => Err(AmountError::NoPrice),
         },
     }
@@ -68,6 +69,13 @@ pub(crate) fn units_in(lang: Language, units: f64) -> String {
         }
         None => s,
     }
+}
+
+/// Units as a text box shows them: every decimal kept, with the language's
+/// decimal sign (`12,4` in Swedish).
+pub(crate) fn units_text(lang: Language, units: f64) -> String {
+    let s = units.to_string();
+    if lang == Language::En { s } else { s.replace('.', ",") }
 }
 
 /// Set or remove how many units of `isin` you own in the settings file at
@@ -100,6 +108,8 @@ pub(crate) struct AmountEdit {
     text: String,
     kind: AmountKind,
     error: Option<String>,
+    /// Put the cursor in the box on the next frame (it was just opened).
+    focus: bool,
 }
 
 impl AmountEdit {
@@ -123,6 +133,9 @@ impl AmountEdit {
         let mut save = false;
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut self.text).desired_width(110.0));
+            if std::mem::take(&mut self.focus) {
+                r.request_focus();
+            }
             if r.changed() {
                 self.error = None;
             }
@@ -197,7 +210,8 @@ impl AmountEdit {
     fn open(&mut self, f: &FundView, units: Option<f64>) {
         *self = AmountEdit {
             editing: Some(f.isin),
-            text: units.map(|u| units_in(language(), u)).unwrap_or_default(),
+            text: units.map(|u| units_text(language(), u)).unwrap_or_default(),
+            focus: true,
             ..AmountEdit::default()
         };
     }
@@ -207,6 +221,26 @@ impl AmountEdit {
 mod tests {
     use super::*;
     use crate::i18n::Language;
+
+    #[test]
+    fn changing_an_amount_starts_from_every_decimal() {
+        let f = crate::fund_list::tests::fund(0, "Tech", Some(0.01));
+        let mut a = AmountEdit::default();
+        a.open(&f, Some(11.7996));
+        assert_eq!(a.text, "11.7996", "saving it unchanged keeps the amount");
+    }
+
+    #[test]
+    fn money_is_turned_into_units_to_four_decimals() {
+        assert_eq!(to_units("15000", AmountKind::Money, Some(1271.23)), Ok(Some(11.7996)));
+    }
+
+    #[test]
+    fn units_text_uses_the_language_decimal_sign() {
+        assert_eq!(units_text(Language::Sv, 12.4), "12,4");
+        assert_eq!(units_text(Language::En, 12.4), "12.4");
+        assert_eq!(units_text(Language::Sv, 100.0), "100");
+    }
 
     #[test]
     fn to_units_converts_kr_at_the_unit_price() {
