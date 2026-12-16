@@ -405,8 +405,12 @@ pub(crate) fn stored_note(at: DateTime<Utc>) -> String {
 
 /// Today's intraday chart, contributors and breakdowns.
 fn today(ui: &mut Ui, f: &FundView) {
-    chart(ui, f);
-    ui.add_space(8.0);
+    // A fund just added has no points until its first update; the header
+    // already says "No estimate yet", and an empty chart draws odd axes.
+    if !f.series.is_empty() {
+        chart(ui, f);
+        ui.add_space(8.0);
+    }
     if let Some(e) = &f.estimate {
         // Side by side only where both fit; beside the fund list they would
         // overlap, so they stack.

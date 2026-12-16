@@ -77,7 +77,10 @@ pub(crate) struct QuickAdd {
     lookup: Lookup,
     /// The id of the result being added.
     adding: Option<String>,
+    /// Why saving failed.
     message: Option<String>,
+    /// A plain note, e.g. that the fund is already listed.
+    note: Option<String>,
     /// Focus the box the next time it is drawn.
     focused: bool,
 }
@@ -97,6 +100,7 @@ impl QuickAdd {
             .id(egui::Id::unique("quick_add_window"))
             .open(&mut open)
             .default_width(460.0)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
             .collapsible(false)
             .show(ctx, |ui| event = self.show(ui, engine));
         self.window_open = open && matches!(event, None | Some(QuickAddEvent::AlreadyListed(_)));
@@ -132,6 +136,7 @@ impl QuickAdd {
             if field.changed() {
                 self.typed_at = Some(now);
                 self.message = None;
+                self.note = None;
                 if self.query.trim().is_empty() {
                     self.searched.clear();
                     let mut s = self.lookup.state.lock().expect("lookup lock");
@@ -154,20 +159,22 @@ impl QuickAdd {
             if let Some(e) = error.or_else(|| self.message.clone()) {
                 ui.label(RichText::new(e).color(RED));
             }
+            if let Some(n) = &self.note {
+                ui.label(RichText::new(n).color(SECONDARY));
+            }
             ui.add_space(4.0);
             for hit in hits {
-                ui.horizontal(|ui| {
-                    let clicked = ui
-                        .add_enabled(!busy, egui::Button::new(&hit.name).frame(false))
-                        .clicked();
-                    if self.adding.as_deref() == Some(hit.id.as_str()) {
-                        ui.spinner();
-                    }
-                    if clicked {
-                        self.adding = Some(hit.id.clone());
-                        self.lookup.pick(ui.ctx(), hit.clone());
-                    }
-                });
+                if ui
+                    .add_enabled(!busy, egui::Button::new(&hit.name).frame(false))
+                    .clicked()
+                {
+                    self.adding = Some(hit.id.clone());
+                    self.lookup.pick(ui.ctx(), hit.clone());
+                }
+                // Under the row, so the column stays centred.
+                if self.adding.as_deref() == Some(hit.id.as_str()) {
+                    ui.spinner();
+                }
             }
             if busy && self.adding.is_none() {
                 ui.spinner();
@@ -207,7 +214,7 @@ impl QuickAdd {
                 Some(QuickAddEvent::Added(isin))
             }
             Ok(Added::AlreadyListed) => {
-                self.message = Some(t!("quick-add-already", name = entry.name.as_str()));
+                self.note = Some(t!("quick-add-already", name = entry.name.as_str()));
                 Some(QuickAddEvent::AlreadyListed(isin))
             }
             Err(e) => {
