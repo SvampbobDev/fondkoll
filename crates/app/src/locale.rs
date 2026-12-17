@@ -89,7 +89,7 @@ pub(crate) fn share(x: f64, digits: usize) -> String {
     share_in(language(), x, digits)
 }
 
-fn day_name_in(lang: Language, d: Weekday) -> String {
+pub(crate) fn day_name_in(lang: Language, d: Weekday) -> String {
     match d {
         Weekday::Mon => t_in!(lang, "locale-day-mon"),
         Weekday::Tue => t_in!(lang, "locale-day-tue"),
@@ -101,7 +101,7 @@ fn day_name_in(lang: Language, d: Weekday) -> String {
     }
 }
 
-fn month_name_in(lang: Language, m: u32) -> String {
+pub(crate) fn month_name_in(lang: Language, m: u32) -> String {
     match m {
         1 => t_in!(lang, "locale-month-1"),
         2 => t_in!(lang, "locale-month-2"),

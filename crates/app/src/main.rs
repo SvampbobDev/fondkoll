@@ -9,6 +9,7 @@
 #[macro_use]
 mod i18n;
 mod accuracy;
+mod chart;
 mod fund_list;
 mod header;
 mod history;
