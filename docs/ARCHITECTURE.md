@@ -216,9 +216,14 @@ parameter (`"yahoo:0P0000XXXX.ST"`), passed to the source like a `source_keys` e
   uses a decimal comma and a no-break space before %.
 * `app/src/ui.rs`: `FondkollApp` — the top bar (`top_bar`; activity, next update and open markets in the hover of
   "Updated …", problems in a window behind a warning mark), the fund list panel, and the fund detail over four tabs:
-  **Today** (intraday `chart`, *What moved it most*, the breakdowns behind *How is this worked out?*), **What it
-  owns**, **History** and **How accurate**. It also words desktop alerts (`alert_text_in`): the engine sends
-  `Alert::EstimateMove` and `Alert::NavDiffers` as data.
+  **Today** (intraday `chart` on `chart::TimeChart`, *What moved it most*, the breakdowns behind *How is this worked
+  out?*), **What it owns**, **History** and **How accurate**. It also words desktop alerts (`alert_text_in`): the
+  engine sends `Alert::EstimateMove` and `Alert::NavDiffers` as data.
+* `app/src/chart.rs`: what every chart shares. `TimeChart` wraps `egui_plot::Plot`: Ctrl + scroll or pinch zooms x
+  and dragging moves it, kept within the data and a minimum span (`clamp_view`); y fits the visible lines (`fit_y`);
+  round time, date, index and percent steps and labels (`time_marks`, `date_marks`, `pct_step`…); a snapping hover
+  popup, Reset, a one-time zoom hint and a legend row under the plot. Charts with the same `link` share zoom and
+  hover. The zoom state lives in egui's memory under the chart's id, so a new id (fund, range, day) starts unzoomed.
 * `app/src/header.rs`: the fund's header in plain sentences (the move since the last official price, how sure, the
   typical error, when the next official price is set, the currency effect), with the technical details (coverage,
   score, tracking error, holdings, index model) behind *How is this worked out?*.

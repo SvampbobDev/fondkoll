@@ -140,11 +140,25 @@ The header says what the estimate means in plain sentences:
 
 The detail has four tabs.
 
+### Charts
+
+Every chart works the same way:
+
+- **Ctrl + scroll** (or pinch on a touchpad) zooms in and out along time, around the pointer. The plain scroll wheel
+  scrolls the tab as usual; the first time it turns over a chart, a hint says how to zoom.
+- **Drag** sideways to move along time. Zooming and moving stop at the ends of the data.
+- **Double-click** the chart, or click **Reset** in its top right corner, to see all of it again. Picking another
+  fund, range or day also starts unzoomed.
+- **Hover** near a point to see its time or date and every line's value there. The up/down scale fits the lines you
+  can see.
+- The two How accurate charts zoom, move and hover together.
+
 ### Today tab
 
-**The chart** shows the estimate through the day. The solid line is estimates made while the app was running. The
-faded dashed line (**Filled in from earlier prices**) is filled in afterwards from price history for times the app was
-not running.
+**The chart** shows the estimate through the day, from the last valuation point to the next one; a faint line at
+the right marks when the next official price is set. The bright line is estimates made while the app was running.
+The lighter line is filled in afterwards from price history for times the app was not running (hover over it: it
+says **Filled in from earlier prices**). The dot is the latest estimate, with its value beside it.
 
 **What moved it most** lists the holdings that moved the fund most:
 
