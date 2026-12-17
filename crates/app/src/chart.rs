@@ -567,7 +567,13 @@ impl<'a> TimeChart<'a> {
         if shared.view.is_some() {
             let size = egui::vec2(90.0, 20.0);
             let rect = Rect::from_min_size(frame_rect.right_top() + egui::vec2(-size.x - 4.0, 4.0), size);
-            let reset = ui.put(rect, egui::Button::new(RichText::new(t!("chart-reset")).small()));
+            // In a child of its own: `ui.put` would move the layout cursor up into the chart.
+            let mut corner = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::right_to_left(egui::Align::Min)),
+            );
+            let reset = corner.add(egui::Button::new(RichText::new(t!("chart-reset")).small()));
             if reset.clicked() || response.double_clicked() {
                 shared.view = None;
                 ui.ctx().request_repaint();
@@ -1006,6 +1012,38 @@ mod tests {
         }
         step(vec![]);
         assert_eq!(step(vec![]), None, "unzoomed after a double-click");
+    }
+
+    #[test]
+    fn a_zoomed_chart_keeps_what_follows_below_it() {
+        let ctx = Context::default();
+        let points: Vec<[f64; 2]> = (0..=100).map(|i| [f64::from(i) * 10.0, f64::from(i % 7)]).collect();
+        let series = [Series::line("line", points, Color32::WHITE, 1.0)];
+        let mut layout = (0.0, 0.0);
+        for k in 0..40 {
+            let mut events = vec![Event::PointerMoved(CENTRE)];
+            if (1..=5).contains(&k) {
+                events.push(wheel(100.0, Modifiers::COMMAND));
+            }
+            let input = RawInput {
+                time: Some(f64::from(k) * 0.1),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                let plot =
+                    TimeChart::new("layout", 200.0, XAxis::Time, (0.0, 1000.0), 100.0).show(ui, &series, |_, _| {});
+                layout = (plot.rect.bottom(), ui.cursor().min.y);
+            });
+            output.drop_without_applying_deltas();
+        }
+        let id = Id::unique("layout").with("chart-shared");
+        assert!(
+            ctx.data(|d| d.get_temp::<Shared>(id)).and_then(|s| s.view).is_some(),
+            "zoomed"
+        );
+        assert!(layout.1 >= layout.0, "the next widget goes below the chart: {layout:?}");
     }
 
     #[test]
