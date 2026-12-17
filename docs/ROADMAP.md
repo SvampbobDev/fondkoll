@@ -18,6 +18,11 @@ its own.
 * **Portfolio — done** (design: `docs/superpowers/specs/2026-12-16-portfolio-design.md`). Enter how much you own of
   a fund, as units or kr, in its header or in Settings → Funds (`[[fund]] units`); the header, the fund list and a
   total at the top of the list show today's gain or loss in your currency.
+* **Portfolio in the chosen currency — S.** Show the portfolio's amounts (holding value, today's gain or loss, the
+  total, and the units-or-amount entry) in the currency picked in Settings → General → *Show results in*, not
+  always in Swedish kronor. The amounts already take the fund's `base_currency` (`fund_list.rs`, `header.rs`,
+  `owned.rs`, `locale::money`), so first find where kr still shows with another currency chosen (for example an
+  amount entered or stored in kr, or a value not converted after the setting changes) and fix those paths.
 * **Better charts — M, design first.** The charts are hard to read and use today. Work out with the user what
   should change before building: the day's estimate curve, the History tab's NAV and past-day charts, and known
   flaws such as the last time label being cut off at the right edge.
