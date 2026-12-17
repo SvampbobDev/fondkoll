@@ -540,27 +540,42 @@ impl<'a> TimeChart<'a> {
         });
 
         let frame_rect = *shown.transform.frame();
-        let mut response = shown.response;
+        let response = shown.response;
         if let Some(h) = shown.inner {
             shared.hover = Some((h.x, frame, id));
             let title = hover_title(xaxis, h.x);
             let extra_note = self.hover_note.as_ref().and_then(|n| n(h.x));
-            response = response.on_hover_ui_at_pointer(|ui| {
-                ui.label(RichText::new(title).small().color(MUTED));
-                for row in &h.rows {
-                    ui.horizontal(|ui| {
-                        swatch(ui, row.color, Swatch::Line);
-                        ui.label(&row.name);
-                        ui.label(RichText::new(locale::pct(row.y / 100.0, 2)).strong());
-                    });
-                }
-                if let Some(note) = &h.note {
-                    ui.label(RichText::new(note).small().color(MUTED));
-                }
-                if let Some(note) = &extra_note {
-                    ui.label(RichText::new(note).small());
-                }
-            });
+            // Drawn directly, not as an egui tooltip: a tooltip waits for the
+            // pointer to stand still and hides as soon as it moves.
+            let pointer = ui.ctx().pointer_hover_pos().unwrap_or(frame_rect.center());
+            let (pivot, offset) = if pointer.x > frame_rect.center().x {
+                (Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
+            } else {
+                (Align2::LEFT_TOP, egui::vec2(16.0, 16.0))
+            };
+            egui::Area::new(popup_id(id))
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .pivot(pivot)
+                .fixed_pos(pointer + offset)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(RichText::new(title).small().color(MUTED));
+                        for row in &h.rows {
+                            ui.horizontal(|ui| {
+                                swatch(ui, row.color, Swatch::Line);
+                                ui.label(&row.name);
+                                ui.label(RichText::new(locale::pct(row.y / 100.0, 2)).strong());
+                            });
+                        }
+                        if let Some(note) = &h.note {
+                            ui.label(RichText::new(note).small().color(MUTED));
+                        }
+                        if let Some(note) = &extra_note {
+                            ui.label(RichText::new(note).small());
+                        }
+                    })
+                });
         }
 
         // Reset: double-click, or the button while zoomed.
@@ -685,6 +700,11 @@ fn hover_title(axis: &XAxis<'_>, x: f64) -> String {
             .unwrap_or_default(),
         XAxis::Index(label) => label(x.max(0.0).round() as usize),
     }
+}
+
+/// The id of a chart's hover popup.
+fn popup_id(id: Id) -> Id {
+    id.with("chart-popup")
 }
 
 /// The points under the pointer: the nearest point's x, and each line's
@@ -1044,6 +1064,27 @@ mod tests {
             "zoomed"
         );
         assert!(layout.1 >= layout.0, "the next widget goes below the chart: {layout:?}");
+    }
+
+    #[test]
+    fn the_hover_popup_follows_a_moving_pointer_at_once() {
+        let ctx = Context::default();
+        let popup = egui::LayerId::new(egui::Order::Tooltip, popup_id(Id::unique(CHART)));
+        frame_at(&ctx, 0.0, egui::pos2(300.0, 100.0), vec![]);
+        for k in 1..=3 {
+            let x = 300.0 + f32::from(u8::try_from(k).unwrap()) * 15.0;
+            frame_at(&ctx, f64::from(k) * 0.016, egui::pos2(x, 100.0), vec![]);
+            assert!(
+                ctx.memory(|m| m.areas().is_visible(&popup)),
+                "shown while moving, frame {k}"
+            );
+        }
+        frame_at(&ctx, 0.1, egui::pos2(300.0, 400.0), vec![]);
+        frame_at(&ctx, 0.12, egui::pos2(300.0, 400.0), vec![]);
+        assert!(
+            !ctx.memory(|m| m.areas().is_visible(&popup)),
+            "gone when the pointer leaves the chart"
+        );
     }
 
     #[test]
