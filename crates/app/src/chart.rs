@@ -16,7 +16,7 @@ use crate::locale;
 use crate::theme::MUTED;
 
 /// Least room between two axis labels, in points.
-const X_LABEL_PX: f64 = 90.0;
+const X_LABEL_PX: f64 = 110.0;
 const Y_LABEL_PX: f64 = 32.0;
 
 /// Time steps in seconds, on round local times.
@@ -465,6 +465,7 @@ impl<'a> TimeChart<'a> {
             .show_x(false)
             .show_y(false)
             .y_axis_min_width(Y_AXIS_WIDTH)
+            .grid_color(MUTED.gamma_multiply(0.35))
             .x_grid_spacer(move |input: GridInput| x_marks(xaxis, input.bounds, width))
             .y_grid_spacer(move |input: GridInput| {
                 let (lo, hi) = input.bounds;
@@ -523,7 +524,11 @@ impl<'a> TimeChart<'a> {
                 _ => None,
             });
             if let Some(x) = cursor {
-                p.vline(VLine::new("", x).color(MUTED.gamma_multiply(0.6)).width(1.0));
+                p.vline(
+                    VLine::new("", x)
+                        .color(crate::theme::TEXT.gamma_multiply(0.7))
+                        .width(1.0),
+                );
             }
             hover
         });
@@ -618,6 +623,9 @@ fn same(a: (f64, f64), b: (f64, f64)) -> bool {
 
 fn x_marks(axis: &XAxis<'_>, bounds: (f64, f64), width: f32) -> Vec<GridMark> {
     let (lo, hi) = bounds;
+    // No mark within half a label of the right edge, where its label would be cut off.
+    let edge = (hi - lo) * X_LABEL_PX / 2.0 / f64::from(width.max(1.0));
+    let bounds = (lo, hi - edge);
     let mark = |step_size: f64| move |value: f64| GridMark { value, step_size };
     match axis {
         XAxis::Time => {
@@ -633,7 +641,10 @@ fn x_marks(axis: &XAxis<'_>, bounds: (f64, f64), width: f32) -> Vec<GridMark> {
         }
         XAxis::Index(_) => {
             let step = index_step(hi - lo, width);
-            pct_marks((lo.max(0.0), hi), step).into_iter().map(mark(step)).collect()
+            pct_marks((lo.max(0.0), bounds.1), step)
+                .into_iter()
+                .map(mark(step))
+                .collect()
         }
     }
 }
@@ -730,8 +741,8 @@ mod tests {
 
     #[test]
     fn time_step_gives_room_for_labels() {
-        assert_eq!(time_step(86_400.0, 800.0), 10_800); // a day on 800 px: 3 h
-        assert_eq!(time_step(7_200.0, 800.0), 900); // two hours: 15 min
+        assert_eq!(time_step(86_400.0, 1000.0), 10_800); // a day on 1000 px: 3 h
+        assert_eq!(time_step(7_200.0, 1000.0), 900); // two hours: 15 min
     }
 
     #[test]
@@ -823,8 +834,8 @@ mod tests {
 
     #[test]
     fn index_step_gives_room_for_labels() {
-        assert_eq!(index_step(8.0, 800.0), 1.0);
-        assert_eq!(index_step(60.0, 800.0), 10.0);
+        assert_eq!(index_step(8.0, 1000.0), 1.0);
+        assert_eq!(index_step(60.0, 1000.0), 10.0);
     }
 
     #[test]
@@ -832,5 +843,127 @@ mod tests {
         assert_eq!(nearest(&[0.0, 10.0, 20.0], 14.0), Some(1));
         assert_eq!(nearest(&[0.0, 10.0, 20.0], 16.0), Some(2));
         assert_eq!(nearest(&[], 1.0), None);
+    }
+
+    #[test]
+    fn no_label_at_the_right_edge_where_it_would_be_cut_off() {
+        let axis = XAxis::Index(Box::new(|i| i.to_string()));
+        let marks: Vec<f64> = x_marks(&axis, (0.0, 10.0), 1100.0)
+            .into_iter()
+            .map(|m| m.value)
+            .collect();
+        assert_eq!(marks.first(), Some(&0.0));
+        assert_eq!(marks.last(), Some(&9.0), "10 sits on the right edge");
+    }
+
+    // --- The wrapper, run headless with real egui frames ------------------
+
+    use eframe::egui::{self, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, TouchPhase};
+
+    const CHART: &str = "test-chart";
+    const CENTRE: egui::Pos2 = egui::pos2(400.0, 100.0);
+
+    fn wheel(dy: f32, modifiers: Modifiers) -> Event {
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            modifiers,
+        }
+    }
+
+    /// One frame of a chart over x 0..=1000 with a 100 wide minimum span; the
+    /// zoomed view afterwards.
+    fn frame(ctx: &Context, time: f64, events: Vec<Event>) -> Option<(f64, f64)> {
+        frame_at(ctx, time, CENTRE, events)
+    }
+
+    fn frame_at(ctx: &Context, time: f64, pointer: egui::Pos2, events: Vec<Event>) -> Option<(f64, f64)> {
+        let mut all = vec![Event::PointerMoved(pointer)];
+        all.extend(events);
+        let input = RawInput {
+            time: Some(time),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            events: all,
+            ..Default::default()
+        };
+        let points: Vec<[f64; 2]> = (0..=100).map(|i| [f64::from(i) * 10.0, f64::from(i % 7)]).collect();
+        let series = [Series::line("line", points, Color32::WHITE, 1.0)];
+        let output = ctx.run_ui(input, |ui| {
+            TimeChart::new(CHART, 200.0, XAxis::Time, (0.0, 1000.0), 100.0).show(ui, &series, |_, _| {});
+        });
+        output.drop_without_applying_deltas();
+        let id = Id::unique(CHART).with("chart-shared");
+        ctx.data(|d| d.get_temp::<Shared>(id)).and_then(|s| s.view)
+    }
+
+    #[test]
+    fn ctrl_wheel_zooms_within_the_data_and_a_plain_wheel_does_not() {
+        let ctx = Context::default();
+        let mut t = 0.0;
+        let mut step = |events: Vec<Event>| {
+            t += 0.1;
+            frame(&ctx, t, events)
+        };
+        assert_eq!(step(vec![]), None, "starts unzoomed");
+        for _ in 0..5 {
+            step(vec![wheel(-100.0, Modifiers::NONE)]);
+        }
+        assert_eq!(step(vec![]), None, "a plain wheel leaves the chart alone");
+
+        for _ in 0..3 {
+            step(vec![wheel(100.0, Modifiers::COMMAND)]);
+        }
+        let view = step(vec![]).expect("Ctrl + wheel zooms");
+        assert!(view.0 >= 0.0 && view.1 <= 1000.0, "inside the data: {view:?}");
+        assert!(view.1 - view.0 < 1000.0, "narrower: {view:?}");
+
+        for _ in 0..40 {
+            step(vec![wheel(100.0, Modifiers::COMMAND)]);
+        }
+        let view = step(vec![]).expect("still zoomed");
+        assert!(
+            view.1 - view.0 >= 100.0 - 1e-6,
+            "no narrower than the minimum: {view:?}"
+        );
+
+        for _ in 0..60 {
+            step(vec![wheel(-100.0, Modifiers::COMMAND)]);
+        }
+        assert_eq!(step(vec![]), None, "zooming all the way out is unzoomed again");
+    }
+
+    #[test]
+    fn dragging_stops_at_the_start_of_the_data() {
+        let ctx = Context::default();
+        let mut t = 0.0;
+        let mut at = |pointer: egui::Pos2, events: Vec<Event>| {
+            t += 0.1;
+            frame_at(&ctx, t, pointer, events)
+        };
+        at(CENTRE, vec![]);
+        for _ in 0..10 {
+            at(CENTRE, vec![wheel(100.0, Modifiers::COMMAND)]);
+        }
+        let zoomed = at(CENTRE, vec![]).expect("zoomed");
+        let press = |pressed| Event::PointerButton {
+            pos: CENTRE,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        at(CENTRE, vec![press(true)]);
+        for dx in 1..=30 {
+            at(CENTRE + egui::vec2(dx as f32 * 20.0, 0.0), vec![]);
+        }
+        at(CENTRE + egui::vec2(600.0, 0.0), vec![press(false)]);
+        let view = at(CENTRE + egui::vec2(600.0, 0.0), vec![]).expect("still zoomed");
+        assert!(view.0 < zoomed.0, "moved back in time: {zoomed:?} -> {view:?}");
+        assert!(view.0 >= 0.0, "not before the data: {view:?}");
+        assert!(
+            (view.1 - view.0 - (zoomed.1 - zoomed.0)).abs() < 1e-6,
+            "same width: {view:?}"
+        );
     }
 }
