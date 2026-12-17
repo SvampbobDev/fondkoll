@@ -192,6 +192,9 @@ fn decimals(step: f64) -> usize {
 /// `+1 %`, `+0,5 %`, `+0,25 %`: a percent label with the decimals its step
 /// needs.
 pub(crate) fn pct_label_in(lang: Language, y: f64, step: f64) -> String {
+    if y.abs() < step * 1e-6 {
+        return locale::share_in(lang, 0.0, 0); // the zero line: `0 %`, unsigned
+    }
     locale::pct_in(lang, y / 100.0, decimals(step))
 }
 
@@ -805,6 +808,8 @@ mod tests {
         assert_eq!(pct_label_in(Language::Sv, 0.5, 0.5), "+0,5\u{a0}%");
         assert_eq!(pct_label_in(Language::Sv, 0.25, 0.25), "+0,25\u{a0}%");
         assert_eq!(pct_label_in(Language::Sv, -0.2, 0.1), "-0,2\u{a0}%");
+        assert_eq!(pct_label_in(Language::Sv, 0.0, 2.0), "0\u{a0}%");
+        assert_eq!(pct_label_in(Language::En, 0.0, 0.25), "0%");
     }
 
     #[test]
@@ -972,6 +977,35 @@ mod tests {
             (view.1 - view.0 - (zoomed.1 - zoomed.0)).abs() < 1e-6,
             "same width: {view:?}"
         );
+    }
+
+    #[test]
+    fn double_click_resets_the_zoom() {
+        let ctx = Context::default();
+        let mut t = 0.0;
+        let mut step = |events: Vec<Event>| {
+            t += 0.05;
+            frame(&ctx, t, events)
+        };
+        step(vec![]);
+        for _ in 0..5 {
+            step(vec![wheel(100.0, Modifiers::COMMAND)]);
+        }
+        for _ in 0..30 {
+            step(vec![]); // egui eases the zoom over a few frames
+        }
+        assert!(step(vec![]).is_some(), "zoomed");
+        let click = |pressed| Event::PointerButton {
+            pos: CENTRE,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for pressed in [true, false, true, false] {
+            step(vec![click(pressed)]);
+        }
+        step(vec![]);
+        assert_eq!(step(vec![]), None, "unzoomed after a double-click");
     }
 
     #[test]
