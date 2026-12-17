@@ -287,7 +287,6 @@ const HINT_SECS: f64 = 3.0;
 static HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// What the x values mean, and how they are labelled.
-#[allow(dead_code)] // TODO(better-charts): used by the History and Accuracy charts
 pub(crate) enum XAxis<'a> {
     /// Unix seconds.
     Time,
@@ -364,6 +363,7 @@ pub(crate) struct TimeChart<'a> {
     link: Option<Id>,
     y_include: Vec<f64>,
     legend_extra: Vec<LegendItem>,
+    hover_note: Option<Box<dyn Fn(f64) -> Option<String> + 'a>>,
 }
 
 /// State shared by linked charts: the zoomed view and the hovered x.
@@ -411,10 +411,10 @@ impl<'a> TimeChart<'a> {
             link: None,
             y_include: Vec::new(),
             legend_extra: Vec::new(),
+            hover_note: None,
         }
     }
 
-    #[allow(dead_code)] // TODO(better-charts): used by the Accuracy charts
     /// Charts with the same link zoom, move and hover together.
     pub(crate) fn link(mut self, link: impl std::hash::Hash + std::fmt::Debug) -> Self {
         self.link = Some(Id::unique(link));
@@ -424,6 +424,12 @@ impl<'a> TimeChart<'a> {
     /// A y value the up/down scale must show, such as a line drawn in `extra`.
     pub(crate) fn include_y(mut self, y: f64) -> Self {
         self.y_include.push(y);
+        self
+    }
+
+    /// A line under the values in the hover popup, for the hovered x.
+    pub(crate) fn hover_note(mut self, note: impl Fn(f64) -> Option<String> + 'a) -> Self {
+        self.hover_note = Some(Box::new(note));
         self
     }
 
@@ -535,6 +541,7 @@ impl<'a> TimeChart<'a> {
         if let Some(h) = shown.inner {
             shared.hover = Some((h.x, frame, id));
             let title = hover_title(xaxis, h.x);
+            let extra_note = self.hover_note.as_ref().and_then(|n| n(h.x));
             response = response.on_hover_ui_at_pointer(|ui| {
                 ui.label(RichText::new(title).small().color(MUTED));
                 for row in &h.rows {
@@ -546,6 +553,9 @@ impl<'a> TimeChart<'a> {
                 }
                 if let Some(note) = &h.note {
                     ui.label(RichText::new(note).small().color(MUTED));
+                }
+                if let Some(note) = &extra_note {
+                    ui.label(RichText::new(note).small());
                 }
             });
         }
@@ -962,5 +972,41 @@ mod tests {
             (view.1 - view.0 - (zoomed.1 - zoomed.0)).abs() < 1e-6,
             "same width: {view:?}"
         );
+    }
+
+    #[test]
+    fn linked_charts_keep_one_zoom() {
+        let ctx = Context::default();
+        let points: Vec<[f64; 2]> = (0..=100).map(|i| [f64::from(i), f64::from(i % 5)]).collect();
+        let series = [Series::line("line", points, Color32::WHITE, 1.0)];
+        let mut views = Vec::new();
+        for k in 0..20 {
+            let mut events = vec![Event::PointerMoved(CENTRE)];
+            if (1..=4).contains(&k) {
+                events.push(wheel(100.0, Modifiers::COMMAND));
+            }
+            let input = RawInput {
+                time: Some(f64::from(k) * 0.1),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                for name in ["upper", "lower"] {
+                    TimeChart::new(name, 200.0, XAxis::Time, (0.0, 100.0), 5.0)
+                        .link("pair")
+                        .show(ui, &series, |_, _| {});
+                }
+            });
+            output.drop_without_applying_deltas();
+            let id = Id::unique("pair").with("chart-shared");
+            views.push(ctx.data(|d| d.get_temp::<Shared>(id)).and_then(|s| s.view));
+        }
+        assert_eq!(views[0], None, "starts unzoomed");
+        let zoomed = views[8].expect("zoomed by the wheel over the upper chart");
+        assert!(zoomed.1 - zoomed.0 < 100.0);
+        for v in &views[8..] {
+            assert_eq!(*v, Some(zoomed), "the lower chart leaves the shared zoom alone");
+        }
     }
 }

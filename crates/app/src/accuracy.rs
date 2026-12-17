@@ -4,11 +4,12 @@
 //! this worked out?".
 
 use eframe::egui::{self, RichText, Ui};
-use egui_plot::{Bar, BarChart, HLine, Legend, Line, LineStyle, Plot, PlotPoints, Points, uniform_grid_spacer};
+use egui_plot::{Bar, BarChart, HLine, LineStyle};
 use fondkoll_core::valuation_fit::MIN_FIT_DAYS;
 use fondkoll_core::{Candidate, ConfidenceLevel};
 use fondkoll_engine::{AccuracyView, FundView};
 
+use crate::chart::{Series, Swatch, TimeChart, XAxis};
 use crate::i18n::{Language, language};
 use crate::locale::{self, num, pct, share, share_in};
 use crate::theme::{AMBER, GREEN, MUTED, RED};
@@ -87,17 +88,12 @@ fn charts(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
     if days.is_empty() {
         return;
     }
-    // Valuation days side by side, labelled by date.
+    // Valuation days side by side, one step each, labelled by date. The two
+    // charts zoom, move and hover together.
     let dates: Vec<String> = days.iter().map(|d| locale::day_month(d.nav_date)).collect();
-    let label = move |x: f64| {
-        let i = x.round();
-        if (x - i).abs() < 0.01 && i >= 0.0 {
-            dates.get(i as usize).cloned().unwrap_or_default()
-        } else {
-            String::new()
-        }
-    };
-    let label2 = label.clone();
+    let axis = |dates: Vec<String>| XAxis::Index(Box::new(move |i| dates.get(i).cloned().unwrap_or_default()));
+    let data_x = (0.0, (days.len() - 1) as f64);
+    let link = ("accuracy-link", f.isin.to_string());
     let est: Vec<[f64; 2]> = days
         .iter()
         .enumerate()
@@ -108,50 +104,35 @@ fn charts(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
         .enumerate()
         .filter_map(|(i, d)| Some([i as f64, d.actual? * 100.0]))
         .collect();
-    // Whole percents at both ends so the axis gets labels.
-    let span = est
-        .iter()
-        .chain(&act)
-        .fold(0.0_f64, |m, p| m.max(p[1].abs()))
-        .ceil()
-        .max(1.0);
-    let official = t!("accuracy-official-price");
-    let estimate = t!("accuracy-estimate");
-    Plot::new(("accuracy", f.isin.to_string()))
-        .height(200.0)
-        .include_y(span)
-        .include_y(-span)
-        // Grid at 0.5/1/2 percent, so a few percent get labels.
-        .y_grid_spacer(uniform_grid_spacer(|_| [0.5, 1.0, 2.0]))
-        .allow_scroll(false)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .legend(Legend::default())
-        .x_axis_formatter(move |m, _| label(m.value))
-        .y_axis_formatter(|m, _| pct(m.value / 100.0, 1))
-        .show(ui, |p| {
-            p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
-            p.line(
-                Line::new(official.as_str(), PlotPoints::from(act.clone()))
-                    .color(MUTED)
-                    .width(1.5),
-            );
-            p.points(
-                Points::new(official.as_str(), PlotPoints::from(act))
-                    .color(MUTED)
-                    .radius(2.5),
-            );
-            p.line(
-                Line::new(estimate.as_str(), PlotPoints::from(est.clone()))
-                    .color(GREEN)
-                    .width(1.5),
-            );
-            p.points(
-                Points::new(estimate.as_str(), PlotPoints::from(est))
-                    .color(GREEN)
-                    .radius(2.5),
-            );
-        });
+    // The official price muted, the estimate in front.
+    let lines = [
+        Series {
+            dots: Some(2.0),
+            ..Series::line(t!("accuracy-official-price"), act, MUTED, 1.5)
+        },
+        Series {
+            dots: Some(2.5),
+            ..Series::line(t!("accuracy-estimate"), est, GREEN, 2.0)
+        },
+    ];
+    let gaps: Vec<Option<f64>> = days.iter().map(|d| Some(d.estimated - d.actual?)).collect();
+    let gap_note = |x: f64| {
+        let gap = (*gaps.get(x.max(0.0).round() as usize)?)?;
+        Some(format!("{} {}", t!("accuracy-difference"), pct(gap, 2)))
+    };
+    TimeChart::new(
+        ("accuracy", f.isin.to_string()),
+        200.0,
+        axis(dates.clone()),
+        data_x,
+        5.0,
+    )
+    .link(link.clone())
+    .hover_note(gap_note)
+    .show(ui, &lines, |p, _| {
+        p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
+    });
+
     let bars: Vec<Bar> = days
         .iter()
         .enumerate()
@@ -168,28 +149,37 @@ fn charts(ui: &mut Ui, f: &FundView, a: &AccuracyView) {
         .collect();
     let te = t.tracking_error.map(|x| x * 100.0);
     let difference = t!("accuracy-difference");
-    let typical = t!("accuracy-typical-error");
-    Plot::new(("errors", f.isin.to_string()))
-        .height(120.0)
-        .allow_scroll(false)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .include_y(0.0)
-        .legend(Legend::default())
-        .x_axis_formatter(move |m, _| label2(m.value))
-        .y_axis_formatter(|m, _| pct(m.value / 100.0, 2))
-        .show(ui, |p| {
-            p.bar_chart(BarChart::new(difference.as_str(), bars).color(AMBER));
-            if let Some(te) = te {
-                for y in [te, -te] {
-                    p.hline(
-                        HLine::new(typical.as_str(), y)
-                            .color(MUTED)
-                            .style(LineStyle::dashed_loose()),
-                    );
-                }
+    // The bars' values, as an undrawn line: they set the up/down scale and
+    // show in the hover popup.
+    let values = [Series {
+        in_legend: false,
+        ..Series::line(
+            difference.as_str(),
+            gaps.iter()
+                .enumerate()
+                .filter_map(|(i, g)| Some([i as f64, (*g)? * 100.0]))
+                .collect(),
+            AMBER,
+            0.0,
+        )
+    }];
+    let mut chart = TimeChart::new(("errors", f.isin.to_string()), 120.0, axis(dates), data_x, 5.0)
+        .link(link)
+        .legend(difference.as_str(), AMBER, Swatch::Dot);
+    if let Some(te) = te {
+        chart = chart
+            .include_y(te)
+            .include_y(-te)
+            .legend(t!("accuracy-typical-error"), MUTED, Swatch::Dashed);
+    }
+    chart.show(ui, &values, |p, _| {
+        p.bar_chart(BarChart::new("", bars).color(AMBER));
+        if let Some(te) = te {
+            for y in [te, -te] {
+                p.hline(HLine::new("", y).color(MUTED).style(LineStyle::dashed_loose()));
             }
-        });
+        }
+    });
 }
 
 /// The last ten days: estimate, official price, difference and how sure.
