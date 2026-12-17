@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
-use eframe::egui::{self, Color32, RichText, Ui};
-use egui_plot::{Corner, HLine, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points};
+use eframe::egui::{self, Align2, Color32, RichText, Ui};
+use egui_plot::{HLine, PlotPoint, Points, Text};
 use fondkoll_core::series::{self, DatedSeries, Period};
 use fondkoll_core::{Currency, Isin, NavPoint, Symbol};
 use fondkoll_data::export::{export_csv, export_dir};
@@ -20,8 +20,9 @@ use fondkoll_data::yahoo::fx_symbol;
 use fondkoll_data::{Interval, IntradayPoint, Store, TimeRange};
 use fondkoll_engine::{FundView, Snapshot, ValuationWindow, daily_currency_key};
 
+use crate::chart::{Series, Swatch, TimeChart, XAxis};
 use crate::locale::{self, pct, share};
-use crate::theme::{GREEN, MUTED, RED};
+use crate::theme::{GREEN, MUTED, RED, TEXT};
 use crate::ui::signed;
 
 /// Ranges offered for the chart.
@@ -449,48 +450,34 @@ impl HistoryView {
         let Some(start) = self.range_start(&shown[0].series) else {
             return;
         };
-        let lines: Vec<(String, bool, Vec<[f64; 2]>)> = shown
+        let lines: Vec<Series> = shown
             .iter()
-            .map(|x| {
+            .enumerate()
+            .map(|(k, x)| {
                 let pts = series::rebase(&x.series, start)
                     .into_iter()
                     .map(|(d, r)| [day_x(d), r * 100.0])
                     .collect();
-                (x.label(), x.benchmark, pts)
+                Series {
+                    dashed: x.benchmark,
+                    ..Series::line(
+                        x.label(),
+                        pts,
+                        PALETTE[k % PALETTE.len()],
+                        if k == 0 { 2.0 } else { 1.5 },
+                    )
+                }
             })
             .collect();
-        Plot::new(("history", id.to_string()))
-            .height(280.0)
-            .legend(Legend::default().position(Corner::LeftTop))
-            .allow_scroll(false)
-            .allow_zoom(false)
-            .allow_drag(false)
-            .include_y(0.0)
-            .x_axis_formatter(|mark, _| x_day(mark.value).map_or(String::new(), |d| d.format("%Y-%m-%d").to_string()))
-            .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 0))
-            .label_formatter(|pos| {
-                let (name, p) = match pos {
-                    HoverPosition::NearDataPoint {
-                        plot_name, position, ..
-                    } => (*plot_name, position),
-                    HoverPosition::Elsewhere { position } => ("", position),
-                };
-                let day = x_day(p.x).map_or(String::new(), locale::long_date);
-                Some(format!("{name}\n{day}\n{}", pct(p.y / 100.0, 2)))
-            })
-            .show(ui, |p| {
-                p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
-                for (k, (name, benchmark, pts)) in lines.into_iter().enumerate() {
-                    let line = Line::new(name, PlotPoints::from(pts))
-                        .color(PALETTE[k % PALETTE.len()])
-                        .width(if k == 0 { 2.0 } else { 1.5 });
-                    p.line(if benchmark {
-                        line.style(LineStyle::dashed_loose())
-                    } else {
-                        line
-                    });
-                }
-            });
+        let last = lines
+            .iter()
+            .filter_map(|s| s.points.last().map(|p| p[0]))
+            .fold(day_x(start), f64::max);
+        // The range in the id: a range button starts unzoomed.
+        let chart_id = ("history", id.to_string(), format!("{:?}", self.range));
+        TimeChart::new(chart_id, 280.0, XAxis::Date, (day_x(start), last), 7.0).show(ui, &lines, |p, _| {
+            p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
+        });
         let date = locale::long_date(start);
         let change = if self.in_base {
             t!(
@@ -516,6 +503,13 @@ impl HistoryView {
 
     fn returns_table(&self, ui: &mut Ui, id: Isin, shown: &[Shown]) {
         let start = self.range_start(&shown[0].series);
+        // Wider than a narrow window: it scrolls sideways.
+        egui::ScrollArea::horizontal()
+            .id_salt(("history_returns_scroll", id.to_string()))
+            .show(ui, |ui| self.returns_grid(ui, id, shown, start));
+    }
+
+    fn returns_grid(&self, ui: &mut Ui, id: Isin, shown: &[Shown], start: Option<NaiveDate>) {
         egui::Grid::new(("history_returns", id.to_string()))
             .striped(true)
             .spacing([14.0, 4.0])
@@ -700,58 +694,52 @@ impl HistoryView {
             .map(|p| [p.ts.timestamp() as f64, p.nav_return * 100.0])
             .collect();
         let color = if fin.estimated < 0.0 { RED } else { GREEN };
-        let estimate_name = t!("today-estimate", currency = f.nav_currency.to_string());
-        let final_name = t!("history-final-estimate");
+        let estimate = [Series::line(
+            t!("today-estimate", currency = f.nav_currency.to_string()),
+            pts,
+            color,
+            2.0,
+        )];
         let official_name = t!("accuracy-official-price");
-        Plot::new(("past_day_chart", f.isin.to_string()))
-            .height(220.0)
-            .legend(Legend::default())
-            .allow_scroll(false)
-            .allow_zoom(false)
-            .allow_drag(false)
-            .include_y(0.0)
-            .include_x(w.start.timestamp() as f64)
-            .include_x(w.end.timestamp() as f64)
-            .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
-            .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 2))
-            .label_formatter(|pos| {
-                let p = match pos {
-                    HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
-                };
-                Some(format!("{}\n{}", locale::day_time_ts(p.x), pct(p.y / 100.0, 2)))
-            })
-            .show(ui, |p| {
-                p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
-                p.line(
-                    Line::new(estimate_name.as_str(), PlotPoints::from(pts))
-                        .color(color)
-                        .width(2.0),
-                );
-                p.points(
-                    Points::new(
-                        final_name.as_str(),
-                        vec![[w.end.timestamp() as f64, fin.estimated * 100.0]],
+        let (start, end) = (w.start.timestamp() as f64, w.end.timestamp() as f64);
+        let final_y = fin.estimated * 100.0;
+        let mut chart = TimeChart::new(
+            ("past_day_chart", f.isin.to_string(), w.nav_date),
+            220.0,
+            XAxis::Time,
+            (start, end),
+            1800.0,
+        )
+        .include_y(final_y)
+        .legend(t!("history-final-estimate"), color, Swatch::Dot);
+        if let Some(a) = fin.actual {
+            chart = chart
+                .include_y(a * 100.0)
+                .legend(official_name.as_str(), TEXT, Swatch::Line);
+        }
+        let actual = fin.actual;
+        chart.show(ui, &estimate, |p, view| {
+            p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
+            p.points(Points::new("", vec![[end, final_y]]).radius(4.0).color(color));
+            if let Some(a) = actual {
+                p.hline(HLine::new("", a * 100.0).color(TEXT).width(1.0));
+                // Named at its right end, inside the chart.
+                let label = format!("{official_name} {}", pct(a, 2));
+                p.text(
+                    Text::new(
+                        "",
+                        PlotPoint::new(view.x.1, a * 100.0),
+                        RichText::new(label).small().color(TEXT),
                     )
-                    .radius(4.0)
-                    .color(color),
+                    .anchor(Align2::RIGHT_BOTTOM),
                 );
-                if let Some(a) = fin.actual {
-                    p.hline(
-                        HLine::new(official_name.as_str(), a * 100.0)
-                            .color(Color32::WHITE)
-                            .width(1.0),
-                    );
-                }
-            });
+            }
+        });
     }
 }
 
 fn day_x(d: NaiveDate) -> f64 {
     f64::from(d.num_days_from_ce())
-}
-
-fn x_day(x: f64) -> Option<NaiveDate> {
-    NaiveDate::from_num_days_from_ce_opt(x.round() as i32)
 }
 
 fn day_label(d: NaiveDate) -> String {

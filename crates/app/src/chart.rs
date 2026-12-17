@@ -299,7 +299,6 @@ pub(crate) enum XAxis<'a> {
 
 /// How a line is shown in the legend row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // TODO(better-charts): used by the History charts
 pub(crate) enum Swatch {
     Line,
     Dashed,
@@ -422,14 +421,12 @@ impl<'a> TimeChart<'a> {
         self
     }
 
-    #[allow(dead_code)] // TODO(better-charts): used by the History charts
     /// A y value the up/down scale must show, such as a line drawn in `extra`.
     pub(crate) fn include_y(mut self, y: f64) -> Self {
         self.y_include.push(y);
         self
     }
 
-    #[allow(dead_code)] // TODO(better-charts): used by the History charts
     /// A legend entry for something drawn in `extra`.
     pub(crate) fn legend(mut self, name: impl Into<String>, color: Color32, swatch: Swatch) -> Self {
         self.legend_extra.push(LegendItem {
