@@ -107,7 +107,7 @@ impl Engine {
             let stored: Vec<DateTime<Utc>> = self
                 .sources
                 .store
-                .intraday(&f.spec.isin, TimeRange { start: r, end: now })
+                .intraday(&f.spec.isin, since_valuation(r, now))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|p| p.ts)

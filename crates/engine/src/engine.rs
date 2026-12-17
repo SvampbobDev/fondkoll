@@ -112,6 +112,15 @@ const INTRADAY_THIN_SLOT: TimeDelta = TimeDelta::minutes(15);
 /// A replayed day with fewer stored intraday points gets its curve replayed.
 const MIN_CURVE_POINTS: usize = 4;
 
+/// Today's stored points: after the valuation point `r` up to `now`. The point
+/// stored exactly at `r` is the previous day's final estimate, not today's.
+fn since_valuation(r: DateTime<Utc>, now: DateTime<Utc>) -> TimeRange {
+    TimeRange {
+        start: r + TimeDelta::seconds(1),
+        end: now,
+    }
+}
+
 /// Concrete data sources built from the config.
 pub struct Sources {
     pub store: Arc<Store>,
@@ -420,7 +429,7 @@ impl Engine {
                     Some(r) => self
                         .sources
                         .store
-                        .intraday(&f.spec.isin, TimeRange { start: r, end: now })
+                        .intraday(&f.spec.isin, since_valuation(r, now))
                         .unwrap_or_default(),
                     None => Vec::new(),
                 };
@@ -613,9 +622,11 @@ mod tests {
             residual: ResidualPart::default(),
             scale: 1.0,
         };
-        // Before Monday's 16:00 valuation point, then two after it.
+        // Before Monday's 16:00 valuation point, Monday's final exactly at it,
+        // then two after it.
         let points = [
             point("2026-12-14T14:00:00Z", 0.03),
+            point("2026-12-14T15:00:00Z", 0.042),
             point("2026-12-15T09:00:00Z", 0.01),
             point("2026-12-15T10:00:00Z", 0.02),
         ];
@@ -633,6 +644,11 @@ mod tests {
         let stored = f.stored_estimate().expect("the last point since the valuation point");
         assert_eq!(stored.ts, t("2026-12-15T10:00:00Z"));
         assert_eq!(f.series.len(), 2, "the point before the valuation point is not today's");
+        assert_eq!(
+            f.series[0].ts,
+            t("2026-12-15T09:00:00Z"),
+            "the point at the valuation point is yesterday's final"
+        );
     }
 
     #[test]
