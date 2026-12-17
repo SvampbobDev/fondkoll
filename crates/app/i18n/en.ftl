@@ -193,10 +193,16 @@ header-model-used = used for the estimated part
 header-model-weak = fit too weak to use
 header-isin = ISIN { $isin }
 
+## Charts (chart.rs)
+
+chart-reset = Reset
+chart-zoom-hint = Ctrl + scroll to zoom
+
 ## Today tab (ui.rs)
 
 today-estimate = Estimate ({ $currency })
 today-filled-in = Filled in from earlier prices
+today-price-set = official price set { $time }
 today-moved-most = What moved it most
 today-col-holding = Holding
 today-col-share = Share of fund

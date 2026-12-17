@@ -4,8 +4,10 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use eframe::egui::{self, RichText, Ui};
-use egui_plot::{HLine, HoverPosition, Line, LineStyle, Plot, PlotPoints};
+use eframe::egui::{self, Align2, RichText, Ui};
+use egui_plot::{HLine, PlotPoint, Points, Text, VLine};
+
+use crate::chart::{Series, TimeChart, XAxis};
 use fondkoll_core::{Bucket, ConfidenceLevel, Isin, SignalStatus};
 use fondkoll_data::Config;
 use fondkoll_engine::{EngineHandle, EstimateView, FundView, Region, Snapshot, Updater};
@@ -469,46 +471,83 @@ fn chart(ui: &mut Ui, f: &FundView) {
             None => runs.push((p.backfilled, vec![xy])),
         }
     }
-    let color = match f.series.last() {
-        Some(p) if p.base_return < 0.0 => RED,
+    let last = f
+        .series
+        .last()
+        .map(|p| [p.ts.timestamp() as f64, p.base_return * 100.0]);
+    let color = match last {
+        Some([_, y]) if y < 0.0 => RED,
         _ => GREEN,
     };
-    let mut plot = Plot::new(("intraday", f.isin.to_string()))
-        .height(240.0)
-        .allow_scroll(false)
-        .allow_zoom(false)
-        .allow_drag(false)
-        .include_y(0.0)
-        .x_axis_formatter(|mark, _| locale::day_time_ts(mark.value))
-        .y_axis_formatter(|mark, _| pct(mark.value / 100.0, 2))
-        .label_formatter(|pos| {
-            let p = match pos {
-                HoverPosition::NearDataPoint { position, .. } | HoverPosition::Elsewhere { position } => position,
-            };
-            Some(format!("{}\n{}", locale::day_time_ts(p.x), pct(p.y / 100.0, 2)))
-        });
-    if let Some(r) = f.reference {
-        plot = plot.include_x(r.timestamp() as f64);
-    }
-    if let Some(n) = f.next_valuation {
-        plot = plot.include_x(n.timestamp() as f64);
-    }
-    let live_name = t!("today-estimate", currency = f.base_currency.to_string());
-    let filled_name = t!("today-filled-in");
-    plot.show(ui, |p| {
-        p.hline(HLine::new("zero", 0.0).color(MUTED).width(0.5));
-        for (backfilled, pts) in runs {
-            let line = if backfilled {
-                Line::new(filled_name.as_str(), PlotPoints::from(pts))
-                    .color(color.gamma_multiply(0.6))
-                    .style(LineStyle::dashed_loose())
-                    .width(1.5)
+    // The window from the valuation point to the next one; without them, the
+    // points, or the last hour.
+    let secs = |t: Option<chrono::DateTime<chrono::Utc>>| t.map(|t| t.timestamp() as f64);
+    let first = f.series.first().map(|p| p.ts.timestamp() as f64);
+    let now = chrono::Utc::now().timestamp() as f64;
+    let start = secs(f.reference).or(first).unwrap_or(now - 3600.0);
+    let end = secs(f.next_valuation)
+        .or(last.map(|[x, _]| x))
+        .unwrap_or(now)
+        .max(start);
+
+    // The filled-in parts share the estimate's name, so the hover popup shows
+    // one value, with a note saying how it was made.
+    let name = t!("today-estimate", currency = f.base_currency.to_string());
+    let series: Vec<Series> = runs
+        .into_iter()
+        .map(|(backfilled, pts)| {
+            if backfilled {
+                Series {
+                    in_legend: false,
+                    note: Some(t!("today-filled-in")),
+                    ..Series::line(name.as_str(), pts, color.gamma_multiply(0.55), 2.0)
+                }
             } else {
-                Line::new(live_name.as_str(), PlotPoints::from(pts))
-                    .color(color)
-                    .width(2.0)
+                Series::line(name.as_str(), pts, color, 2.0)
+            }
+        })
+        .collect();
+
+    let next = f.next_valuation;
+    TimeChart::new(
+        ("intraday", f.isin.to_string(), f.reference),
+        240.0,
+        XAxis::Time,
+        (start, end),
+        1800.0,
+    )
+    .show(ui, &series, |p, view| {
+        p.hline(HLine::new("", 0.0).color(MUTED).width(0.5));
+        if let Some(n) = next {
+            let x = n.timestamp() as f64;
+            p.vline(VLine::new("", x).color(MUTED.gamma_multiply(0.5)).width(1.0));
+            let text = t!("today-price-set", time = locale::time(n));
+            p.text(
+                Text::new(
+                    "",
+                    PlotPoint::new(x, view.y.1),
+                    RichText::new(text).small().color(MUTED),
+                )
+                .anchor(Align2::RIGHT_TOP),
+            );
+        }
+        // The latest point, with its value beside it.
+        if let Some([x, y]) = last {
+            p.points(Points::new("", vec![[x, y]]).radius(4.0).color(color));
+            let left_half = x < view.x.0 + 0.8 * (view.x.1 - view.x.0);
+            let anchor = if left_half {
+                Align2::LEFT_BOTTOM
+            } else {
+                Align2::RIGHT_BOTTOM
             };
-            p.line(line);
+            p.text(
+                Text::new(
+                    "",
+                    PlotPoint::new(x, y),
+                    RichText::new(format!(" {} ", pct(y / 100.0, 2))).color(color),
+                )
+                .anchor(anchor),
+            );
         }
     });
 }

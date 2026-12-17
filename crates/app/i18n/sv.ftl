@@ -193,10 +193,16 @@ header-model-used = används för den uppskattade delen
 header-model-weak = för svag passning för att användas
 header-isin = ISIN { $isin }
 
+## Diagram (chart.rs)
+
+chart-reset = Återställ
+chart-zoom-hint = Ctrl + scrolla för att zooma
+
 ## Idag-fliken (ui.rs)
 
 today-estimate = Uppskattning ({ $currency })
 today-filled-in = Ifyllt från tidigare kurser
+today-price-set = fondkursen sätts { $time }
 today-moved-most = Det som påverkade mest
 today-col-holding = Innehav
 today-col-share = Andel av fonden

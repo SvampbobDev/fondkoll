@@ -5,13 +5,15 @@
 //! on date charts and the day index on the Accuracy charts. `y` values are
 //! percent (`r * 100`).
 
-// Used by the charts from the next commit on.
-#![allow(dead_code)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Utc, Weekday};
+use eframe::egui::{self, Align2, Color32, Id, Rect, Response, RichText, Stroke, Ui, Vec2b};
+use egui_plot::{GridInput, GridMark, Line, LineStyle, Plot, PlotPoint, PlotPoints, PlotUi, Points, VLine};
 
 use crate::i18n::{Language, language};
 use crate::locale;
+use crate::theme::MUTED;
 
 /// Least room between two axis labels, in points.
 const X_LABEL_PX: f64 = 90.0;
@@ -250,6 +252,475 @@ pub(crate) fn nearest(xs: &[f64], x: f64) -> Option<usize> {
     }
 }
 
+/// The y values of the points whose x is within `x` (inclusive).
+pub(crate) fn visible_values(points: &[[f64; 2]], x: (f64, f64)) -> impl Iterator<Item = f64> + '_ {
+    points.iter().filter(move |p| p[0] >= x.0 && p[0] <= x.1).map(|p| p[1])
+}
+
+/// The smallest step of 1, 2 or 5 times a power of ten that leaves room for
+/// the labels of an index axis.
+pub(crate) fn index_step(span: f64, width_px: f32) -> f64 {
+    let least = span.abs() * X_LABEL_PX / f64::from(width_px.max(1.0));
+    let mut base = 1.0;
+    while base < 1e9 {
+        if let Some(step) = [1.0, 2.0, 5.0].into_iter().map(|m| m * base).find(|s| *s >= least) {
+            return step;
+        }
+        base *= 10.0;
+    }
+    base
+}
+
+// --- The chart wrapper ---------------------------------------------------
+
+/// Room for the percent labels, the same on every chart so that charts
+/// stacked above each other line up.
+const Y_AXIS_WIDTH: f32 = 60.0;
+/// Room for the time or date labels under a chart.
+const X_AXIS_HEIGHT: f32 = 20.0;
+/// How near the pointer must be to a point, in points, for the hover popup.
+const HOVER_PX: f32 = 12.0;
+/// How long the zoom hint shows, in seconds.
+const HINT_SECS: f64 = 3.0;
+
+/// Whether the zoom hint has been shown in this run of the program.
+static HINT_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// What the x values mean, and how they are labelled.
+#[allow(dead_code)] // TODO(better-charts): used by the History and Accuracy charts
+pub(crate) enum XAxis<'a> {
+    /// Unix seconds.
+    Time,
+    /// `NaiveDate::num_days_from_ce`.
+    Date,
+    /// An index, labelled by the function.
+    Index(Box<dyn Fn(usize) -> String + 'a>),
+}
+
+/// How a line is shown in the legend row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // TODO(better-charts): used by the History charts
+pub(crate) enum Swatch {
+    Line,
+    Dashed,
+    Dot,
+}
+
+pub(crate) struct LegendItem {
+    pub name: String,
+    pub color: Color32,
+    pub swatch: Swatch,
+}
+
+/// One line of a chart. Lines with the same name show one value in the
+/// hover popup.
+pub(crate) struct Series {
+    pub name: String,
+    /// Sorted by x.
+    pub points: Vec<[f64; 2]>,
+    pub color: Color32,
+    pub width: f32,
+    pub dashed: bool,
+    /// Dots of this radius on every point.
+    pub dots: Option<f32>,
+    pub in_legend: bool,
+    /// Shown under the value in the hover popup.
+    pub note: Option<String>,
+}
+
+impl Series {
+    pub(crate) fn line(name: impl Into<String>, points: Vec<[f64; 2]>, color: Color32, width: f32) -> Self {
+        Self {
+            name: name.into(),
+            points,
+            color,
+            width,
+            dashed: false,
+            dots: None,
+            in_legend: true,
+            note: None,
+        }
+    }
+
+    fn swatch(&self) -> Swatch {
+        if self.dashed { Swatch::Dashed } else { Swatch::Line }
+    }
+}
+
+/// The visible part of a chart.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct View {
+    pub x: (f64, f64),
+    pub y: (f64, f64),
+}
+
+/// A chart that zooms with Ctrl + scroll or pinch and moves when dragged,
+/// along x only, within `data_x`.
+pub(crate) struct TimeChart<'a> {
+    id: Id,
+    height: f32,
+    x: XAxis<'a>,
+    data_x: (f64, f64),
+    min_span: f64,
+    link: Option<Id>,
+    y_include: Vec<f64>,
+    legend_extra: Vec<LegendItem>,
+}
+
+/// State shared by linked charts: the zoomed view and the hovered x.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shared {
+    view: Option<(f64, f64)>,
+    hover: Option<(f64, u64, Id)>,
+}
+
+/// One chart's own state.
+#[derive(Debug, Clone, Copy, Default)]
+struct Own {
+    /// The x range set in the last frame; a different range now is the user's.
+    last_set: Option<(f64, f64)>,
+    hint_until: Option<f64>,
+}
+
+struct HoverRow {
+    name: String,
+    color: Color32,
+    y: f64,
+}
+
+struct Hover {
+    x: f64,
+    rows: Vec<HoverRow>,
+    note: Option<String>,
+}
+
+impl<'a> TimeChart<'a> {
+    /// `id` names the chart's zoom; a new id starts unzoomed.
+    pub(crate) fn new(
+        id: impl std::hash::Hash + std::fmt::Debug,
+        height: f32,
+        x: XAxis<'a>,
+        data_x: (f64, f64),
+        min_span: f64,
+    ) -> Self {
+        Self {
+            id: Id::unique(id),
+            height,
+            x,
+            data_x: (data_x.0.min(data_x.1), data_x.0.max(data_x.1)),
+            min_span,
+            link: None,
+            y_include: Vec::new(),
+            legend_extra: Vec::new(),
+        }
+    }
+
+    #[allow(dead_code)] // TODO(better-charts): used by the Accuracy charts
+    /// Charts with the same link zoom, move and hover together.
+    pub(crate) fn link(mut self, link: impl std::hash::Hash + std::fmt::Debug) -> Self {
+        self.link = Some(Id::unique(link));
+        self
+    }
+
+    #[allow(dead_code)] // TODO(better-charts): used by the History charts
+    /// A y value the up/down scale must show, such as a line drawn in `extra`.
+    pub(crate) fn include_y(mut self, y: f64) -> Self {
+        self.y_include.push(y);
+        self
+    }
+
+    #[allow(dead_code)] // TODO(better-charts): used by the History charts
+    /// A legend entry for something drawn in `extra`.
+    pub(crate) fn legend(mut self, name: impl Into<String>, color: Color32, swatch: Swatch) -> Self {
+        self.legend_extra.push(LegendItem {
+            name: name.into(),
+            color,
+            swatch,
+        });
+        self
+    }
+
+    /// Draws the chart, then the legend row under it. `extra` draws more on
+    /// the plot, knowing the visible part.
+    pub(crate) fn show(self, ui: &mut Ui, series: &[Series], extra: impl FnOnce(&mut PlotUi<'_>, View)) -> Response {
+        let shared_id = self.link.unwrap_or(self.id).with("chart-shared");
+        let own_id = self.id.with("chart-own");
+        let mut shared: Shared = ui.data(|d| d.get_temp(shared_id)).unwrap_or_default();
+        let mut own: Own = ui.data(|d| d.get_temp(own_id)).unwrap_or_default();
+        let frame = ui.ctx().cumulative_pass_nr();
+        let width = (ui.available_width() - Y_AXIS_WIDTH).max(50.0);
+        let plot_height = (self.height - X_AXIS_HEIGHT).max(20.0);
+        let (data_x, min_span, id) = (self.data_x, self.min_span, self.id);
+        let xaxis = &self.x;
+        let y_include = &self.y_include;
+
+        let plot = Plot::new("chart")
+            .id(id)
+            .height(self.height)
+            .allow_zoom(Vec2b::new(true, false))
+            .allow_drag(Vec2b::new(true, false))
+            .allow_scroll(false)
+            .allow_boxed_zoom(false)
+            .allow_double_click_reset(false)
+            .show_x(false)
+            .show_y(false)
+            .y_axis_min_width(Y_AXIS_WIDTH)
+            .x_grid_spacer(move |input: GridInput| x_marks(xaxis, input.bounds, width))
+            .y_grid_spacer(move |input: GridInput| {
+                let (lo, hi) = input.bounds;
+                let step = pct_step(hi - lo, plot_height);
+                pct_marks((lo, hi), step)
+                    .into_iter()
+                    .map(|value| GridMark { value, step_size: step })
+                    .collect()
+            })
+            .x_axis_formatter(move |mark, range| x_label(xaxis, mark.value, (*range.start(), *range.end()), width))
+            .y_axis_formatter(|mark, _| pct_label(mark.value, mark.step_size));
+
+        let shown = plot.show(ui, |p| {
+            // A range other than the one set last frame is the user's zoom or drag.
+            let b = p.plot_bounds();
+            let current = (b.min()[0], b.max()[0]);
+            if let Some(last) = own.last_set
+                && !same(current, last)
+            {
+                shared.view = Some(current);
+            }
+            let full = clamp_view(data_x, data_x, min_span);
+            let view_x = clamp_view(shared.view.unwrap_or(full), data_x, min_span);
+            shared.view = (!same(view_x, full)).then_some(view_x);
+            own.last_set = Some(view_x);
+            let view_y = fit_y(
+                series
+                    .iter()
+                    .flat_map(|s| visible_values(&s.points, view_x))
+                    .chain(y_include.iter().copied()),
+            );
+            p.set_plot_bounds_x(view_x.0..=view_x.1);
+            p.set_plot_bounds_y(view_y.0..=view_y.1);
+
+            for s in series {
+                let mut line = Line::new(s.name.as_str(), PlotPoints::from(s.points.clone()))
+                    .color(s.color)
+                    .width(s.width);
+                if s.dashed {
+                    line = line.style(LineStyle::dashed_loose());
+                }
+                p.line(line);
+                if let Some(radius) = s.dots {
+                    p.points(
+                        Points::new(s.name.as_str(), PlotPoints::from(s.points.clone()))
+                            .radius(radius)
+                            .color(s.color),
+                    );
+                }
+            }
+            extra(p, View { x: view_x, y: view_y });
+
+            let hover = hover(p, series);
+            let cursor = hover.as_ref().map(|h| h.x).or_else(|| match shared.hover {
+                Some((x, at, from)) if from != id && at + 1 >= frame => Some(x),
+                _ => None,
+            });
+            if let Some(x) = cursor {
+                p.vline(VLine::new("", x).color(MUTED.gamma_multiply(0.6)).width(1.0));
+            }
+            hover
+        });
+
+        let frame_rect = *shown.transform.frame();
+        let mut response = shown.response;
+        if let Some(h) = shown.inner {
+            shared.hover = Some((h.x, frame, id));
+            let title = hover_title(xaxis, h.x);
+            response = response.on_hover_ui_at_pointer(|ui| {
+                ui.label(RichText::new(title).small().color(MUTED));
+                for row in &h.rows {
+                    ui.horizontal(|ui| {
+                        swatch(ui, row.color, Swatch::Line);
+                        ui.label(&row.name);
+                        ui.label(RichText::new(locale::pct(row.y / 100.0, 2)).strong());
+                    });
+                }
+                if let Some(note) = &h.note {
+                    ui.label(RichText::new(note).small().color(MUTED));
+                }
+            });
+        }
+
+        // Reset: double-click, or the button while zoomed.
+        if shared.view.is_some() {
+            let size = egui::vec2(90.0, 20.0);
+            let rect = Rect::from_min_size(frame_rect.right_top() + egui::vec2(-size.x - 4.0, 4.0), size);
+            let reset = ui.put(rect, egui::Button::new(RichText::new(t!("chart-reset")).small()));
+            if reset.clicked() || response.double_clicked() {
+                shared.view = None;
+                ui.ctx().request_repaint();
+            }
+        }
+
+        // The zoom hint, the first time a plain wheel turns over a chart.
+        let now = ui.input(|i| i.time);
+        let plain_wheel = ui.input(|i| i.smooth_scroll_delta.y != 0.0 && !i.modifiers.command);
+        if response.hovered() && plain_wheel && !HINT_SHOWN.swap(true, Ordering::Relaxed) {
+            own.hint_until = Some(now + HINT_SECS);
+        }
+        if let Some(until) = own.hint_until {
+            if now < until {
+                ui.painter().text(
+                    frame_rect.left_top() + egui::vec2(6.0, 4.0),
+                    Align2::LEFT_TOP,
+                    t!("chart-zoom-hint"),
+                    egui::FontId::proportional(crate::theme::SMALL),
+                    crate::theme::TEXT,
+                );
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            } else {
+                own.hint_until = None;
+            }
+        }
+
+        // The legend row, when there is more than one line.
+        let items: Vec<LegendItem> = series
+            .iter()
+            .filter(|s| s.in_legend)
+            .map(|s| LegendItem {
+                name: s.name.clone(),
+                color: s.color,
+                swatch: s.swatch(),
+            })
+            .chain(self.legend_extra)
+            .collect();
+        if items.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for item in &items {
+                    swatch(ui, item.color, item.swatch);
+                    ui.label(RichText::new(&item.name).small().color(MUTED));
+                    ui.add_space(10.0);
+                }
+            });
+        }
+
+        ui.data_mut(|d| {
+            d.insert_temp(shared_id, shared);
+            d.insert_temp(own_id, own);
+        });
+        response
+    }
+}
+
+/// Whether two ranges are the same but for rounding.
+fn same(a: (f64, f64), b: (f64, f64)) -> bool {
+    let tol = (b.1 - b.0).abs().max(1e-9) * 1e-6;
+    (a.0 - b.0).abs() <= tol && (a.1 - b.1).abs() <= tol
+}
+
+fn x_marks(axis: &XAxis<'_>, bounds: (f64, f64), width: f32) -> Vec<GridMark> {
+    let (lo, hi) = bounds;
+    let mark = |step_size: f64| move |value: f64| GridMark { value, step_size };
+    match axis {
+        XAxis::Time => {
+            let step = time_step(hi - lo, width);
+            time_marks(bounds, step, local_offset)
+                .into_iter()
+                .map(mark(step as f64))
+                .collect()
+        }
+        XAxis::Date => {
+            let step = date_step(hi - lo, width);
+            date_marks(bounds, step).into_iter().map(mark(step.days())).collect()
+        }
+        XAxis::Index(_) => {
+            let step = index_step(hi - lo, width);
+            pct_marks((lo.max(0.0), hi), step).into_iter().map(mark(step)).collect()
+        }
+    }
+}
+
+fn x_label(axis: &XAxis<'_>, x: f64, range: (f64, f64), width: f32) -> String {
+    match axis {
+        XAxis::Time => time_label(x, crosses_midnight(range.0, range.1)),
+        XAxis::Date => NaiveDate::from_num_days_from_ce_opt(x.round() as i32)
+            .map(|d| date_label(d, date_step(range.1 - range.0, width)))
+            .unwrap_or_default(),
+        XAxis::Index(label) if x >= 0.0 && x.fract() == 0.0 => label(x as usize),
+        XAxis::Index(_) => String::new(),
+    }
+}
+
+/// The hover popup's first line: the time or date of the point.
+fn hover_title(axis: &XAxis<'_>, x: f64) -> String {
+    match axis {
+        XAxis::Time => locale::day_time_ts(x),
+        XAxis::Date => NaiveDate::from_num_days_from_ce_opt(x.round() as i32)
+            .map(locale::long_date)
+            .unwrap_or_default(),
+        XAxis::Index(label) => label(x.max(0.0).round() as usize),
+    }
+}
+
+/// The points under the pointer: the nearest point's x, and each line's
+/// value there. Nothing when no point is within `HOVER_PX` of the pointer.
+fn hover(p: &PlotUi<'_>, series: &[Series]) -> Option<Hover> {
+    if !p.response().hovered() {
+        return None;
+    }
+    let pointer = p.pointer_coordinate()?;
+    let screen_x = |x: f64| p.screen_from_plot(PlotPoint::new(x, 0.0)).x;
+    let px = screen_x(pointer.x);
+    let nearest_x = |s: &Series, x: f64| {
+        let xs: Vec<f64> = s.points.iter().map(|q| q[0]).collect();
+        nearest(&xs, x).map(|i| s.points[i])
+    };
+    let (x, _) = series
+        .iter()
+        .filter_map(|s| nearest_x(s, pointer.x))
+        .map(|q| (q[0], (screen_x(q[0]) - px).abs()))
+        .filter(|(_, d)| *d <= HOVER_PX)
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let mut rows: Vec<HoverRow> = Vec::new();
+    let mut note = None;
+    for s in series {
+        if rows.iter().any(|r| r.name == s.name) {
+            continue;
+        }
+        let Some(q) = nearest_x(s, x) else { continue };
+        if (screen_x(q[0]) - screen_x(x)).abs() > HOVER_PX {
+            continue;
+        }
+        if note.is_none() && q[0] == x {
+            note.clone_from(&s.note);
+        }
+        rows.push(HoverRow {
+            name: s.name.clone(),
+            color: s.color,
+            y: q[1],
+        });
+    }
+    Some(Hover { x, rows, note })
+}
+
+/// A small sample of a line, dashed line or dot, for the legend and popup.
+fn swatch(ui: &mut Ui, color: Color32, kind: Swatch) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 10.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let (l, r, y) = (rect.left(), rect.right(), rect.center().y);
+    let stroke = Stroke::new(2.0, color);
+    match kind {
+        Swatch::Line => {
+            painter.line_segment([egui::pos2(l, y), egui::pos2(r, y)], stroke);
+        }
+        Swatch::Dashed => {
+            painter.line_segment([egui::pos2(l, y), egui::pos2(l + 6.0, y)], stroke);
+            painter.line_segment([egui::pos2(r - 6.0, y), egui::pos2(r, y)], stroke);
+        }
+        Swatch::Dot => {
+            painter.circle_filled(rect.center(), 4.0, color);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Datelike, NaiveDate};
@@ -341,6 +812,19 @@ mod tests {
     #[test]
     fn fit_y_with_no_points_gives_a_small_band_around_zero() {
         assert_eq!(fit_y(std::iter::empty()), (-0.5, 0.5));
+    }
+
+    #[test]
+    fn visible_values_only_counts_points_in_view() {
+        let s = [[0.0, 5.0], [10.0, 1.0], [20.0, 2.0], [30.0, 9.0]];
+        let v: Vec<f64> = visible_values(&s, (5.0, 25.0)).collect();
+        assert_eq!(v, vec![1.0, 2.0]);
+    }
+
+    #[test]
+    fn index_step_gives_room_for_labels() {
+        assert_eq!(index_step(8.0, 800.0), 1.0);
+        assert_eq!(index_step(60.0, 800.0), 10.0);
     }
 
     #[test]
