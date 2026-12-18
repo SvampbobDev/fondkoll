@@ -22,7 +22,7 @@ impl Engine {
                         let snap = self.look_through(weights::effective(snap, on), now, publish).await;
                         self.funds[i].set_snapshot(snap, &self.tables);
                         self.funds[i].holdings_checked = Some(fetched);
-                        self.note_weights(i);
+                        self.note_weights(i, now);
                     }
                     Ok(None) => {}
                     Err(e) => self.error(format!("database: {e}")),
@@ -71,7 +71,7 @@ impl Engine {
                         let on = self.cfg.fresher_weights(&self.funds[i].cfg);
                         let snap = self.look_through(weights::effective(snap, on), now, publish).await;
                         self.funds[i].set_snapshot(snap, &self.tables);
-                        self.note_weights(i);
+                        self.note_weights(i, now);
                     }
                 }
                 None => {

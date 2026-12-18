@@ -77,9 +77,9 @@ impl Engine {
     }
 
     /// Note which weights fund `i` now uses. When they differ from those its
-    /// stored estimates were made with, delete those, so its past days are
-    /// replayed (as when its valuation point changes).
-    pub(super) fn note_weights(&mut self, i: usize) {
+    /// stored estimates were made with, delete those of the last `REPLAY_DAYS`,
+    /// so those days are replayed with the weights it now uses.
+    pub(super) fn note_weights(&mut self, i: usize, at: DateTime<Utc>) {
         let store = &self.sources.store;
         let f = &mut self.funds[i];
         let isin = f.spec.isin;
@@ -100,7 +100,10 @@ impl Engine {
             return;
         }
         if was.as_deref().unwrap_or("off") != now {
-            match store.delete_estimates(&isin) {
+            // Only the days that are replayed; older ones were made with the
+            // holdings of their own time anyway.
+            let from = at.date_naive() - TimeDelta::days(REPLAY_DAYS);
+            match store.delete_estimates_from(&isin, from) {
                 Ok(n) => {
                     tracing::info!(fund = %isin, weights = now, deleted = n,
                         "newer weights switched; past days will be replayed");
@@ -283,8 +286,12 @@ mod tests {
     }
 
     fn put_final(e: &Engine) {
+        put_final_on(e, Utc::now().date_naive() - TimeDelta::days(7));
+    }
+
+    fn put_final_on(e: &Engine, nav_date: NaiveDate) {
         let fin = FinalEstimate {
-            nav_date: day("2026-12-11"),
+            nav_date,
             estimated: 0.01,
             actual: Some(0.012),
             confidence: 0.8,
@@ -298,7 +305,7 @@ mod tests {
     }
 
     fn finals(e: &Engine) -> usize {
-        e.sources.store.finals(&isin(FUND), day("2026-01-01")).unwrap().len()
+        e.sources.store.finals(&isin(FUND), day("2000-01-01")).unwrap().len()
     }
 
     async fn run(e: &mut Engine, now: DateTime<Utc>) {
@@ -395,6 +402,22 @@ mod tests {
             back.avanza_calls.load(Ordering::SeqCst),
             0,
             "Avanza's stored list is used"
+        );
+    }
+
+    #[tokio::test]
+    async fn switching_keeps_days_older_than_the_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = setup(dir.path(), "", vec![filing()], Some(vec![avanza()]));
+        let today = Utc::now().date_naive();
+        put_final_on(&s.engine, today - TimeDelta::days(REPLAY_DAYS + 30));
+        put_final_on(&s.engine, today - TimeDelta::days(7));
+        run(&mut s.engine, Utc::now()).await;
+        let left = s.engine.sources.store.finals(&isin(FUND), day("2000-01-01")).unwrap();
+        assert_eq!(
+            left.iter().map(|f| f.nav_date).collect::<Vec<_>>(),
+            vec![today - TimeDelta::days(REPLAY_DAYS + 30)],
+            "only the days that are replayed are deleted"
         );
     }
 

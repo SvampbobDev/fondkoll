@@ -417,8 +417,8 @@ reason estimates miss, and what the tuning in the How accurate tab corrects for.
 three months old by the time it is published, while Avanza lists a fund's largest holdings about a month after the
 fact. When Avanza's list is newer, its holdings take Avanza's weights, holdings only Avanza lists are added, and
 the rest of the filing is scaled so the total stays the same. In a test on five Swedish funds this cut the tracking
-error by about a fifth on average. When a fund switches between the two, its past days are estimated again with the
-weights it now uses.
+error by about a fifth on average. When a fund switches between the two, its last three months are estimated again
+with the weights it now uses.
 
 ### Symbol mappings
 

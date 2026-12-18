@@ -584,6 +584,22 @@ impl Store {
         Ok(n + conn.execute("DELETE FROM estimates_final WHERE fund_isin = ?1", [fund.as_str()])?)
     }
 
+    /// Delete a fund's estimates from day `from` on: the final estimates of
+    /// valuation days from `from` and the intraday points from its start
+    /// (UTC). Older ones are kept.
+    pub fn delete_estimates_from(&self, fund: &Isin, from: NaiveDate) -> Result<usize> {
+        let conn = self.conn();
+        let start = from.and_time(chrono::NaiveTime::MIN).and_utc();
+        let n = conn.execute(
+            "DELETE FROM estimates_intraday WHERE fund_isin = ?1 AND ts >= ?2",
+            params![fund.as_str(), ts(start)],
+        )?;
+        Ok(n + conn.execute(
+            "DELETE FROM estimates_final WHERE fund_isin = ?1 AND nav_date >= ?2",
+            params![fund.as_str(), date(from)],
+        )?)
+    }
+
     /// Number of intraday points in a range.
     pub fn intraday_count(&self, fund: &Isin, range: TimeRange) -> Result<usize> {
         Ok(self.conn().query_row(
@@ -1075,5 +1091,48 @@ mod tests {
         assert_eq!(s.get(&id).await.unwrap().unwrap().resolution, Some(res));
         let miss = s.get(&missing).await.unwrap().unwrap();
         assert_eq!((miss.resolution, miss.fetched_at), (None, at));
+    }
+
+    #[test]
+    fn deleting_estimates_from_a_day_keeps_older_ones() {
+        let s = Store::open_in_memory().unwrap();
+        let p = |ts: &str| IntradayPoint {
+            ts: ts.parse().unwrap(),
+            nav_return: 0.0,
+            base_return: 0.0,
+            fx_return: 0.0,
+            coverage: 1.0,
+            confidence: 1.0,
+            backfilled: true,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        s.put_intraday(&isin(), &[p("2026-09-01T23:59:00Z"), p("2026-09-02T00:00:00Z")])
+            .unwrap();
+        let fin = |day: &str| FinalEstimate {
+            nav_date: d(day),
+            estimated: 0.01,
+            actual: None,
+            confidence: 0.7,
+            coverage: 0.8,
+            residual: ResidualPart::default(),
+            replayed: true,
+            scale: 1.0,
+            no_nav: false,
+        };
+        s.put_final(&isin(), &fin("2026-09-01")).unwrap();
+        s.put_final(&isin(), &fin("2026-09-02")).unwrap();
+        assert_eq!(s.delete_estimates_from(&isin(), d("2026-09-02")).unwrap(), 2);
+        let all = TimeRange {
+            start: t(-1_000_000_000),
+            end: t(1_000_000_000),
+        };
+        let left = s.intraday(&isin(), all).unwrap();
+        assert_eq!(
+            left.iter().map(|p| p.ts.to_rfc3339()).collect::<Vec<_>>(),
+            ["2026-09-01T23:59:00+00:00"]
+        );
+        let finals = s.finals(&isin(), d("2026-01-01")).unwrap();
+        assert_eq!(finals.iter().map(|f| f.nav_date).collect::<Vec<_>>(), [d("2026-09-01")]);
     }
 }
