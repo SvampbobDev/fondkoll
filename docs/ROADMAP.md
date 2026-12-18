@@ -22,11 +22,6 @@ its own.
   zooms with Ctrl + scroll or pinch and moves when dragged, within its data, with round time, date and percent
   labels, a hover popup and the legend under the chart. Today's line starts after the valuation point instead of at
   yesterday's final estimate, and the How accurate chart has its percent labels back.
-* **Portfolio in the chosen currency — S.** Show the portfolio's amounts (holding value, today's gain or loss, the
-  total, and the units-or-amount entry) in the currency picked in Settings → General → *Show results in*, not
-  always in Swedish kronor. The amounts already take the fund's `base_currency` (`fund_list.rs`, `header.rs`,
-  `owned.rs`, `locale::money`), so first find where kr still shows with another currency chosen (for example an
-  amount entered or stored in kr, or a value not converted after the setting changes) and fix those paths.
 
 ## 2. Measure before building
 
