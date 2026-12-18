@@ -1,6 +1,7 @@
 //! User-maintained NAV files: `<navs_dir>/<ISIN>.csv` with lines
-//! `date,nav[,currency]`, e.g. `2026-12-11,133.53,SEK`. A header line and
-//! `#` comments are allowed. Without a currency column the fund's configured
+//! `date,nav[,currency]`, e.g. `2026-12-11,133.53,SEK`, or separated by `;`
+//! with a decimal comma (`2026-12-11;133,53`). A header line and `#`
+//! comments are allowed. Without a currency column the fund's configured
 //! `nav_currency` is used.
 
 use std::path::PathBuf;
@@ -33,7 +34,10 @@ fn parse(text: &str, default_ccy: Option<Currency>, file: &str) -> Result<Vec<Na
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let cols: Vec<&str> = line.split([',', ';']).map(str::trim).collect();
+        // A line with `;` is split on it and may use a decimal comma, as
+        // spreadsheets in Swedish and other locales save a CSV.
+        let semicolon = line.contains(';');
+        let cols: Vec<&str> = line.split(if semicolon { ';' } else { ',' }).map(str::trim).collect();
         let Ok(date) = NaiveDate::parse_from_str(cols[0], "%Y-%m-%d") else {
             if n == 0 && !cols[0].chars().any(|c| c.is_ascii_digit()) {
                 continue; // header
@@ -45,7 +49,13 @@ fn parse(text: &str, default_ccy: Option<Currency>, file: &str) -> Result<Vec<Na
         };
         let value: f64 = cols
             .get(1)
-            .and_then(|v| v.parse().ok())
+            .and_then(|v| {
+                if semicolon {
+                    v.replace(',', ".").parse().ok()
+                } else {
+                    v.parse().ok()
+                }
+            })
             .filter(|v: &f64| v.is_finite() && *v > 0.0)
             .ok_or_else(|| DataError::parse(file, format!("line {}: bad NAV", n + 1)))?;
         let currency = match cols.get(2).filter(|c| !c.is_empty()) {
@@ -110,6 +120,19 @@ mod tests {
         assert_eq!(navs[0].date, NaiveDate::from_ymd_opt(2026, 12, 10).unwrap());
         let other = FundQuery::isin("US0378331005".parse().unwrap());
         assert!(src.navs(&other, NaiveDate::MIN).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn semicolon_lines_take_a_decimal_comma() {
+        // As Swedish Excel saves a CSV.
+        let navs = parse(
+            "Datum;NAV\n2026-12-10;123,45\n2026-12-11;124,5;SEK\n",
+            Some(Currency::SEK),
+            "f",
+        )
+        .unwrap();
+        let values: Vec<f64> = navs.iter().map(|n| n.value).collect();
+        assert_eq!(values, [123.45, 124.5]);
     }
 
     #[test]

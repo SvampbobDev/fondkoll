@@ -174,9 +174,10 @@ impl FxFixing {
         })
     }
 
+    /// Fixings are published on weekdays except 25 December and 1 January.
     fn weekday(d: NaiveDate) -> bool {
         use chrono::Datelike;
-        d.weekday().num_days_from_monday() < 5
+        d.weekday().num_days_from_monday() < 5 && !matches!((d.month(), d.day()), (12, 25) | (1, 1))
     }
 
     /// The last fixing at or before `t`.
@@ -239,7 +240,7 @@ mod tests {
     #[test]
     fn fx_fixings_on_weekdays() {
         let f: FxFixing = "16:00 Europe/London".parse().unwrap();
-        // Friday 12 Dec 2026, 23:00 Stockholm: the day's fixing was at 16:00 GMT.
+        // Friday 11 Dec 2026, 23:00 Stockholm: the day's fixing was at 16:00 GMT.
         let r = utc("2026-12-11T22:00:00Z");
         assert_eq!(f.at_or_before(r), Some(utc("2026-12-11T16:00:00Z")));
         // The next one is on Monday, not over the weekend.
@@ -247,6 +248,19 @@ mod tests {
         // Summer time: 16:00 BST is 15:00 UTC.
         assert_eq!(f.after(utc("2026-06-01T00:00:00Z")), Some(utc("2026-06-01T15:00:00Z")));
         assert!("close 16:00 Europe/London".parse::<FxFixing>().is_err());
+    }
+
+    #[test]
+    fn no_fx_fixings_on_christmas_day_or_new_years_day() {
+        let f: FxFixing = "16:00 Europe/London".parse().unwrap();
+        // Friday 25 Dec 2026: the last fixing is Thursday's, the next Monday's.
+        assert_eq!(
+            f.at_or_before(utc("2026-12-25T20:00:00Z")),
+            Some(utc("2026-12-24T16:00:00Z"))
+        );
+        assert_eq!(f.after(utc("2026-12-24T17:00:00Z")), Some(utc("2026-12-28T16:00:00Z")));
+        // Friday 1 Jan 2027.
+        assert_eq!(f.after(utc("2026-12-31T17:00:00Z")), Some(utc("2027-01-04T16:00:00Z")));
     }
 
     fn utc(s: &str) -> DateTime<Utc> {
