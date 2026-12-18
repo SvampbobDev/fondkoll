@@ -64,6 +64,7 @@ mod holdings;
 mod navs;
 mod prices;
 mod valuation;
+mod weights;
 
 /// How often holdings sources are asked for a newer snapshot.
 const HOLDINGS_RECHECK: TimeDelta = TimeDelta::hours(24);
@@ -451,6 +452,12 @@ impl Engine {
                         disclosed_weight: s.disclosed_weight(),
                         resolved_weight: f.resolved_weight(),
                         unresolved_pending: f.pending.len(),
+                        reweighted: s
+                            .refresh
+                            .newer
+                            .as_ref()
+                            .filter(|_| s.refresh.applied)
+                            .map(|n| (n.source_id.clone(), n.as_of)),
                     }),
                     reference,
                     next_valuation: next,

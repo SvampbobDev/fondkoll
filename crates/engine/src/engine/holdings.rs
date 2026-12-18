@@ -9,10 +9,20 @@ impl Engine {
             let isin = self.funds[i].spec.isin;
             if self.funds[i].snapshot.is_none() {
                 match self.sources.store.latest_holdings(&isin, None) {
-                    Ok(Some((snap, fetched))) => {
-                        let snap = self.look_through(snap, now, publish).await;
+                    Ok(Some((mut snap, fetched))) => {
+                        if weights::needs_newer(&snap) {
+                            self.attach_newer(i, &mut snap, None).await;
+                            if snap.refresh.checked
+                                && let Err(e) = self.sources.store.put_holdings(&snap)
+                            {
+                                tracing::warn!("database: {e}");
+                            }
+                        }
+                        let on = self.cfg.fresher_weights(&self.funds[i].cfg);
+                        let snap = self.look_through(weights::effective(snap, on), now, publish).await;
                         self.funds[i].set_snapshot(snap, &self.tables);
                         self.funds[i].holdings_checked = Some(fetched);
+                        self.note_weights(i);
                     }
                     Ok(None) => {}
                     Err(e) => self.error(format!("database: {e}")),
@@ -36,21 +46,32 @@ impl Engine {
             let query = self.funds[i].cfg.query();
             let result = self.sources.holdings.fetch(&query, &order).await;
             match result.snapshot {
-                Some(snap) => {
+                Some(mut snap) => {
+                    let same_filing = |s: &&HoldingsSnapshot| s.as_of == snap.as_of && s.source_id == snap.source_id;
+                    let previous = self.funds[i]
+                        .snapshot
+                        .as_ref()
+                        .filter(same_filing)
+                        .map(|s| s.refresh.clone());
+                    self.attach_newer(i, &mut snap, previous.as_ref()).await;
                     if let Err(e) = self.sources.store.put_holdings(&snap) {
                         tracing::warn!("database: {e}");
                     }
                     let fund = &mut self.funds[i];
                     fund.holdings_checked = Some(now);
                     fund.problem = None;
-                    let changed = fund
-                        .snapshot
-                        .as_ref()
-                        .is_none_or(|s| s.as_of != snap.as_of || s.source_id != snap.source_id);
+                    let changed = fund.snapshot.as_ref().is_none_or(|s| {
+                        s.as_of != snap.as_of
+                            || s.source_id != snap.source_id
+                            || weights::newer_as_of(s) != weights::newer_as_of(&snap)
+                    });
                     if changed {
-                        tracing::info!(fund = %isin, source = %snap.source_id, as_of = %snap.as_of, n = snap.holdings.len(), "new holdings");
-                        let snap = self.look_through(snap, now, publish).await;
+                        tracing::info!(fund = %isin, source = %snap.source_id, as_of = %snap.as_of, n = snap.holdings.len(),
+                            newer = ?weights::newer_as_of(&snap), "new holdings");
+                        let on = self.cfg.fresher_weights(&self.funds[i].cfg);
+                        let snap = self.look_through(weights::effective(snap, on), now, publish).await;
                         self.funds[i].set_snapshot(snap, &self.tables);
+                        self.note_weights(i);
                     }
                 }
                 None => {
