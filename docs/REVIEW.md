@@ -277,3 +277,182 @@ None.
 * SQLite migrations are append-only, numbered, and tested to run once.
 * Config saves keep the user's comments and write atomically.
 * Every window text exists in both languages, enforced by a test that also checks variables.
+
+# README and website review
+
+A review of `README.md` and `site/` (`index.html`, `style.css`, `icon.svg`, `favicon.ico`, `screenshot.png`) on
+2026-12-18, against the app on master at `aa11c1d` (v0.8.0). The published site at https://fondkoll.byeric.me/ is the
+same as `site/` on master, apart from line endings. The findings are judged by what an ordinary fund saver who finds
+the app on the website would notice. The same severity scale is used as above, with numbers prefixed W.
+
+Checked and fine:
+
+* **Links:** every link on the site and in the README answers, including both `releases/latest/download/…` files
+  (v0.8.0). HTTP redirects to HTTPS.
+* **Claims that match the app:**
+  * the installer is per-user, without admin rights, with a Start menu entry, and unsigned;
+  * updates are checked daily and installed on *Update*;
+  * estimates refresh every minute (`refresh_seconds = 60`) while markets are open;
+  * History reaches ten years and compares with funds and benchmarks;
+  * the confidence words (*Quite sure*, *Fairly sure*, *Unsure*) and the alerts are as described;
+  * API keys go to Windows Credential Manager, and `FONDKOLL_SEC_UA` is the SEC User-Agent variable;
+  * an old `fondkoll.toml` next to the program is moved, leaving `fondkoll.toml.moved`;
+  * the README's Rust 1.95 matches `rust-version`.
+* **Personal details:**
+  * no email addresses, local paths or usernames in the README, the HTML, the CSS or the icons;
+  * `screenshot.png` has no text, EXIF or other metadata chunks.
+* **Accessibility basics:**
+  * one `h1` and then `h2`s in order, and `lang="en"`;
+  * the example chart is an `img` with a text label, and the screenshot has a full alt text;
+  * a visible `:focus-visible` outline, and the animation stops under `prefers-reduced-motion`;
+  * body, muted and link text contrast are 5.4:1 to 8.1:1.
+* **Narrow screens:** at 375 px nothing overflows, the timeline turns into a column and the terms stack.
+
+## Status
+
+All of W1–W10 are fixed on `claude/readme-site-review`:
+
+* **W1:** the new screenshot is v0.8.0 with the demo config, made-up units and the same 1202×852 size.
+* **W7:** `og.png` is a 1200×630 crop of it.
+* **W8:** the chart stretches to 170 px on phones; strokes don't scale and the dots are round-capped lines, so the
+  shapes hold.
+* **W10:** the screenshot is no longer a link. A caption link opens it full size, and `404.html` links home.
+
+## Summary
+
+Two findings mislead a new user. The screenshot shows a window from v0.2.0 with the old Today chart. The site's
+*Get started* names a button that the *Add fund* window does not have. The rest is minor: Swedish is never
+mentioned, the privacy sentence leaves out what is sent to data sources, the README's features and release steps
+have fallen behind, the green text is slightly short of AA contrast, there is no link preview, and the example chart is
+small on phones.
+
+## Important
+
+### W1. The screenshot shows an old window
+
+* **Where:** `site/index.html:69-70` (`screenshot.png`, last updated in `1c77b17`, 2026-12-16).
+* **What is wrong:**
+  * The top bar says **v0.2.0**, while the download is v0.8.0.
+  * The Today chart is the one *Better charts* replaced. Its time labels fall on odd minutes (`Tue 22:26`,
+    `Wed 01:13`, …) and the whole line is dashed.
+  * The current window has the new chart, with readable hour labels and a solid line.
+* **What a reader notices:** after installing, the window does not look like the picture, and the picture
+  advertises an old version number. The screenshot is also the one image people share.
+* **Fix:**
+  * Take a new screenshot of v0.8.0 with the demo config (`target/demo`) at the same 1202×852 size.
+  * Update the alt text if what is shown changes.
+  * Make sure the owned amounts shown (*12.4 units*, *16,002 kr*, *+514 kr*) are demo values, not real holdings.
+* **Effort:** S.
+
+### W2. *Get started* names a button the *Add fund* window does not have
+
+* **Where:** `site/index.html:131`; `README.md:32-33`.
+* **What is wrong:**
+  * The site says: click *Add fund*, search, and click *Save and apply*. The *Add fund* window (`quick_add.rs`) adds
+    and saves the fund as soon as a search result is picked. *Save and apply* exists only in Settings.
+  * On first start the window itself asks *Which fund do you own?*, and the site does not say so.
+  * The README sends readers the long way, through *Settings → Funds → Add a fund*. That still works, but it is not
+    what a new user sees.
+* **What a reader notices:** they look for a *Save and apply* button that is not there, and wonder whether the fund
+  was added.
+* **Fix:**
+  * On the site: "The window asks *Which fund do you own?* (later: *Add fund* at the top). Search by name or ISIN and
+    pick your fund; it is added and saved at once."
+  * In the README, use the same wording and keep Settings as the place for details.
+* **Effort:** S.
+
+## Minor
+
+### W3. Neither the site nor the README says the window is in Swedish too
+
+* **Where:** `site/index.html` (nowhere); `README.md:11-20`.
+* **What is wrong:**
+  * The window is in English or Swedish (*Settings → General → Language*), and English is the default.
+  * The site and README never mention this, although the site's readers are mostly Swedish fund savers.
+* **What a reader notices:** a Swedish reader may think the app is English-only, or never find the setting.
+* **Fix:** one line in the hero's small print and in *Get started* step 3 or the README features: "In English or
+  Swedish (Settings → General → Language)." **Effort:** S.
+
+### W4. "Everything runs on your own computer" leaves out what is sent to data sources
+
+* **Where:** `site/index.html:118-120`.
+* **What is wrong:**
+  * The fund list and history do stay in a local file.
+  * But to work, the app sends the funds' ISINs, names or tickers to Avanza, Yahoo and SEC, and their holdings'
+    identifiers to OpenFIGI and Yahoo. It also asks GitHub for updates.
+  * The sentence next to "no account" reads as if nothing leaves the computer.
+* **What a reader notices:** a privacy-minded reader who later sees the network traffic may feel misled.
+* **Fix:** "There is no account, and your funds, amounts and history stay in a local file. To fetch prices it asks
+  the sources above about your funds and their holdings, never about you or how much you own." **Effort:** S.
+
+### W5. The README's feature list and release steps have fallen behind
+
+* **Where:** `README.md:11-20`, `28-31`, `60-66`.
+* **What is wrong:**
+  * The features list omits what the site leads with: *What you own* (gain in money), alerts, benchmarks and the
+    Swedish window.
+  * *Getting started* does not warn that the installer is unsigned. The site does, at `index.html:129`.
+  * *Releases* uses `v0.2.0` as its example tag.
+  * It also does not say to set `version` in `Cargo.toml` to the release afterwards, which CI now requires
+    (`CLAUDE.md`, `docs/ARCHITECTURE.md`).
+  * "Every push and pull request is checked by the CI workflow" is not quite right. CI runs on pushes to `master`
+    and on pull requests, and skips changes to `site/` and Markdown files only.
+* **What a reader notices:** a GitHub visitor sees a shorter app than the website describes. A maintainer who
+  follows the README's release steps gets a failing CI.
+* **Fix:**
+  * Add the missing features and the SmartScreen note.
+  * Change the example tag to `vX.Y.Z` and add the version step.
+  * Say "pushes to master and pull requests".
+* **Effort:** S.
+
+### W6. The green numbers are slightly below AA contrast
+
+* **Where:** `site/style.css:9` (`--up: #17804a`), used for `+1.42%` and `+1.38%` at 16 px semibold
+  (`index.html:56`, `60`).
+* **What is wrong:** 4.42:1 on the page colour, just under the 4.5:1 that WCAG AA asks of text this size.
+* **What a reader notices:** little for most readers; the two key numbers are a little faint for low-vision readers.
+* **Fix:**
+  * Darken `--up` slightly, e.g. `#136f40`, which is 5.5:1 and still reads as the app's green.
+  * The chart line uses the same variable and would follow.
+* **Effort:** S.
+
+### W7. No link preview
+
+* **Where:** `site/index.html:3-11`.
+* **What is wrong:** there are no `og:title`, `og:description` or `og:image` tags, nor a Twitter card.
+* **What a reader notices:** a link shared in a chat, forum or social site shows no picture and, on some sites, no
+  description. Word of mouth is how a free app like this spreads.
+* **Fix:** add the Open Graph tags with an absolute `og:image` (e.g. a 1200×630 crop of the new screenshot from W1).
+  **Effort:** S.
+
+### W8. On a phone the example chart is tiny and the download is a Windows program
+
+* **Where:** `site/style.css:168-177` and `359-391`; `site/index.html:29-31`.
+* **What is wrong:**
+  * At 375 px the hero chart is about 75 px tall: the 1000×230 viewBox shrinks to the width.
+  * Its four moments are listed below it, no longer lined up with it.
+  * The big *Download for Windows* button offers a phone an `.exe`.
+* **What a reader notices:**
+  * the chart, the page's most memorable part, is a thin squiggle;
+  * a phone visitor may tap download and get a file they cannot open.
+* **Fix:**
+  * On narrow screens give the chart a taller viewBox, or a `min-height` with `preserveAspectRatio="none"`.
+  * Under the button, add "On your Windows PC" or similar for small screens.
+* **Effort:** S.
+
+### W9. "in kronor" for an app that works in any base currency
+
+* **Where:** `site/index.html:78-79`.
+* **What is wrong:** *What you own* says "today's gain or loss in kronor". The amounts are in the base currency
+  (`base_currency`, SEK by default), and the rest of the site says "your own currency".
+* **What a reader notices:** a reader outside Sweden may think the app works in kronor only.
+* **Fix:** "in your own currency". **Effort:** S.
+
+## Clean-up
+
+### W10. Small markup details
+
+* `site/index.html:69`: the screenshot link has no text of its own, so its name is the 238-character alt text.
+  Giving it an `aria-label` such as "Open the screenshot full size" would let the alt text describe only the image.
+* There is no `site/404.html`, so a mistyped address gets GitHub's generic 404 page. A one-line page linking home
+  would keep visitors on the site.
