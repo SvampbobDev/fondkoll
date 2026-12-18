@@ -23,6 +23,21 @@ numbers users see:
 The rest is minor: a manual-NAV parsing trap, a few data-freshness and retry gaps, the workspace version, some
 per-frame and per-publish costs, and some dead code and stale comments.
 
+## Status
+
+Fixed on the review branch: I1, I2 and M1–M10, each with a test except M6 (a timeout) and M7 (a CI check, run by
+hand). The Clean-up findings C1–C5 are still open.
+
+| Commit    | Findings  |
+|-----------|-----------|
+| `fbdd315` | I2 (the 2027 Shanghai/Shenzhen dates match the State Council schedule of 5 Nov 2026 as reported; Taiwan's stay provisional) |
+| `ed99a4b` | I1        |
+| `22a2b95` | M1, M10   |
+| `4007751` | M2, M3, M4 |
+| `4d7994e` | M5, M6, M7 |
+| `bf052f6` | M8        |
+| `442ec25` | M9        |
+
 ## Critical
 
 None.
