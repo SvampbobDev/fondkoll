@@ -183,7 +183,8 @@ fn holiday_knowledge() {
     let c = cal();
     assert!(c.holidays_known("XNYS", 2040));
     assert!(c.holidays_known("XHKG", 2027));
-    assert!(!c.holidays_known("XTAI", 2027));
+    assert!(c.holidays_known("XTAI", 2027));
+    assert!(!c.holidays_known("XTAI", 2028));
     assert!(!c.holidays_known("XNSE", 2026));
     assert!(!c.holidays_known("NOPE", 2026));
 }
@@ -214,5 +215,32 @@ fn user_file_overrides_and_validation() {
         "[XSTO]\nsessions = [\"09:00-17:00\"]\ntypo = 1",
     ] {
         assert!(TomlCalendar::bundled_with(bad).is_err(), "{bad}");
+    }
+}
+
+/// Markets whose holidays are listed year by year say how far the list
+/// goes. That must be where the dates end, and not before this year, or
+/// their holidays would count as trading days.
+#[test]
+fn dated_holidays_reach_holidays_through_and_this_year() {
+    let c = cal();
+    let this_year = Utc::now().year();
+    for ex in EXCHANGES {
+        let m = c.market(ex.mic).unwrap();
+        let Some(through) = m.holidays_through else {
+            continue;
+        };
+        let last = m.holidays.iter().filter_map(Rule::year).max();
+        assert_eq!(
+            last,
+            Some(through),
+            "{}: holidays_through = {through}, but its dated holidays end in {last:?}",
+            ex.mic
+        );
+        assert!(
+            through >= this_year,
+            "{}: holiday dates end in {through}; add {this_year} to config/markets.toml",
+            ex.mic
+        );
     }
 }

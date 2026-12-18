@@ -62,6 +62,17 @@ pub struct Rule {
     text: String,
 }
 
+impl Rule {
+    /// The year of a rule for one dated day (`2027-02-08`), `None` for
+    /// rules that recur every year.
+    pub fn year(&self) -> Option<i32> {
+        match self.base {
+            Base::Date(d) => Some(d.year()),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for Rule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
