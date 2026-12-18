@@ -24,7 +24,7 @@
 //! otherwise until the next market open or valuation point (at most 15 min).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use fondkoll_core::{
@@ -40,7 +40,7 @@ use fondkoll_data::nav::{AvanzaNavSource, ManualNavSource, YahooNavSource};
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::{INTRADAY_RANGE_DAYS, fx_symbol};
 use fondkoll_data::{
-    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, HoldingsSource, Interval,
+    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, HoldingsSource, Interval, IntradayPoint,
     MarketCalendar, NavChain, NavSource, PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar,
     YahooSource,
 };
@@ -248,7 +248,18 @@ pub struct Engine {
     /// When each symbol's daily closes are next due: tomorrow once brought up
     /// to date, sooner after a failed fetch.
     daily_due: HashMap<Symbol, DateTime<Utc>>,
+    /// Each fund's intraday series since its valuation instant as last read
+    /// for a snapshot, with the store's `intraday_version` then: read again
+    /// only after a change, not for every snapshot.
+    series_cache: Mutex<HashMap<Isin, CachedSeries>>,
     status: EngineStatus,
+}
+
+#[derive(Debug)]
+struct CachedSeries {
+    r: DateTime<Utc>,
+    version: u64,
+    points: Vec<IntradayPoint>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -285,6 +296,7 @@ impl Engine {
             fx_fixes_tried: None,
             thinned_on: None,
             daily_due: HashMap::new(),
+            series_cache: Mutex::default(),
             status: EngineStatus::default(),
         };
         engine.forget_changed_valuations();
@@ -423,20 +435,36 @@ impl Engine {
 
     // ---------------------------------------------------------------- views
 
+    /// A fund's intraday series since its valuation instant `r`.
+    fn series(&self, isin: &Isin, r: DateTime<Utc>, now: DateTime<Utc>) -> Vec<IntradayPoint> {
+        let store = &self.sources.store;
+        let version = store.intraday_version();
+        let mut cache = self.series_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.get(isin)
+            && c.r == r
+            && c.version == version
+        {
+            return c.points.clone();
+        }
+        let points = store.intraday(isin, since_valuation(r, now)).unwrap_or_default();
+        cache.insert(
+            *isin,
+            CachedSeries {
+                r,
+                version,
+                points: points.clone(),
+            },
+        );
+        points
+    }
+
     pub fn snapshot(&self, now: DateTime<Utc>) -> Snapshot {
         let funds = self
             .funds
             .iter()
             .map(|f| {
                 let (reference, next) = f.valuation_window(&self.sources.calendar, now);
-                let series = match reference {
-                    Some(r) => self
-                        .sources
-                        .store
-                        .intraday(&f.spec.isin, since_valuation(r, now))
-                        .unwrap_or_default(),
-                    None => Vec::new(),
-                };
+                let series = reference.map(|r| self.series(&f.spec.isin, r, now)).unwrap_or_default();
                 let model_used = f
                     .model
                     .as_ref()
@@ -578,6 +606,46 @@ mod tests {
     }
 
     #[test]
+    fn snapshots_show_points_stored_since_the_last_one() {
+        use fondkoll_data::ResidualPart;
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "data_dir = \"{}\"\n[[fund]]\nisin = \"SE0000538944\"\nname = \"Tech\"\nvaluation_point = \"16:00 Europe/Stockholm\"\n",
+            dir.path().display().to_string().replace('\\', "/")
+        );
+        let cfg = Config::from_toml(&toml).unwrap();
+        let e = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());
+        let isin: Isin = "SE0000538944".parse().unwrap();
+        let point = |ts: &str| IntradayPoint {
+            ts: t(ts),
+            nav_return: 0.01,
+            base_return: 0.01,
+            fx_return: 0.0,
+            coverage: 1.0,
+            confidence: 0.8,
+            backfilled: false,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        let now = t("2026-12-16T12:00:00Z");
+        let len = |e: &Engine| e.snapshot(now).funds[0].series.len();
+        e.sources
+            .store
+            .put_intraday(&isin, &[point("2026-12-16T10:00:00Z")])
+            .unwrap();
+        assert_eq!(len(&e), 1);
+        assert_eq!(len(&e), 1);
+        e.sources
+            .store
+            .put_intraday(&isin, &[point("2026-12-16T11:00:00Z")])
+            .unwrap();
+        assert_eq!(len(&e), 2);
+        e.sources.store.delete_estimates(&isin).unwrap();
+        assert_eq!(len(&e), 0);
+    }
+
+    #[test]
     fn the_first_snapshot_shows_what_is_stored() {
         use fondkoll_core::NavPoint;
         use fondkoll_data::{FinalEstimate, IntradayPoint, ResidualPart};
@@ -664,7 +732,7 @@ mod tests {
     #[test]
     fn set_units_keeps_the_estimate() {
         use fondkoll_core::NavPoint;
-        use fondkoll_data::{IntradayPoint, ResidualPart};
+        use fondkoll_data::ResidualPart;
 
         let dir = tempfile::tempdir().unwrap();
         let toml = format!(

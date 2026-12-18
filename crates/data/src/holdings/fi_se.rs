@@ -520,9 +520,10 @@ impl FiSwedenSource {
         // After a failed download of a new quarter, keep serving the previous
         // one and try again later rather than on every call.
         if let Some(idx) = &st.index
-            && st.failed.as_ref().is_some_and(|(name, at)| {
-                *name == latest.file_name && at.elapsed() < DOWNLOAD_RETRY
-            })
+            && st
+                .failed
+                .as_ref()
+                .is_some_and(|(name, at)| *name == latest.file_name && at.elapsed() < DOWNLOAD_RETRY)
         {
             return Ok(idx.clone());
         }
@@ -548,7 +549,9 @@ impl FiSwedenSource {
 
     async fn build_index(&self, file: &FiFile) -> Result<Arc<FiIndex>> {
         let path = self.ensure_downloaded(file).await?;
-        Ok(Arc::new(tokio::task::spawn_blocking(move || FiIndex::build(&path)).await??))
+        Ok(Arc::new(
+            tokio::task::spawn_blocking(move || FiIndex::build(&path)).await??,
+        ))
     }
 }
 

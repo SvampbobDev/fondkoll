@@ -8,6 +8,7 @@
 //! callers can use it directly or from `spawn_blocking` for bulk writes.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -199,6 +200,9 @@ impl FinalEstimate {
 #[derive(Debug)]
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Changes to the intraday estimates through this store
+    /// ([`Store::intraday_version`]).
+    intraday_version: AtomicU64,
 }
 
 fn ts(t: DateTime<Utc>) -> i64 {
@@ -263,7 +267,10 @@ impl Store {
                 MIGRATIONS.len()
             )));
         }
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store {
+            conn: Mutex::new(conn),
+            intraday_version: AtomicU64::new(0),
+        })
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -273,7 +280,10 @@ impl Store {
     fn init(mut conn: Connection) -> Result<Self> {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&mut conn)?;
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store {
+            conn: Mutex::new(conn),
+            intraday_version: AtomicU64::new(0),
+        })
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -528,6 +538,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.intraday_changed();
         Ok(())
     }
 
@@ -563,7 +574,7 @@ impl Store {
     /// before each valuation instant, stays). Returns how many were deleted.
     pub fn thin_intraday(&self, before: DateTime<Utc>, bucket: TimeDelta) -> Result<usize> {
         let b = bucket.num_seconds().max(1);
-        Ok(self.conn().execute(
+        let n = self.conn().execute(
             "DELETE FROM estimates_intraday AS e
              WHERE e.ts < ?1
                AND EXISTS (SELECT 1 FROM estimates_intraday AS later
@@ -572,7 +583,9 @@ impl Store {
                              AND later.ts < (e.ts / ?2 + 1) * ?2
                              AND later.ts < ?1)",
             params![ts(before), b],
-        )?)
+        )?;
+        self.intraday_changed();
+        Ok(n)
     }
 
     /// Delete every intraday and final estimate of a fund (its valuation
@@ -581,6 +594,7 @@ impl Store {
     pub fn delete_estimates(&self, fund: &Isin) -> Result<usize> {
         let conn = self.conn();
         let n = conn.execute("DELETE FROM estimates_intraday WHERE fund_isin = ?1", [fund.as_str()])?;
+        self.intraday_changed();
         Ok(n + conn.execute("DELETE FROM estimates_final WHERE fund_isin = ?1", [fund.as_str()])?)
     }
 
@@ -594,10 +608,22 @@ impl Store {
             "DELETE FROM estimates_intraday WHERE fund_isin = ?1 AND ts >= ?2",
             params![fund.as_str(), ts(start)],
         )?;
+        self.intraday_changed();
         Ok(n + conn.execute(
             "DELETE FROM estimates_final WHERE fund_isin = ?1 AND nav_date >= ?2",
             params![fund.as_str(), date(from)],
         )?)
+    }
+
+    /// A number that grows with every change to the intraday estimates made
+    /// through this store, so a reader can tell that what it read before is
+    /// still current.
+    pub fn intraday_version(&self) -> u64 {
+        self.intraday_version.load(Ordering::Acquire)
+    }
+
+    fn intraday_changed(&self) {
+        self.intraday_version.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Number of intraday points in a range.
@@ -836,6 +862,42 @@ mod tests {
             end: t(120),
         };
         assert_eq!(s.intraday_count(&isin(), range).unwrap(), 2);
+    }
+
+    #[test]
+    fn intraday_version_counts_every_change() {
+        let s = Store::open_in_memory().unwrap();
+        let p = IntradayPoint {
+            ts: t(0),
+            nav_return: 0.0,
+            base_return: 0.0,
+            fx_return: 0.0,
+            coverage: 1.0,
+            confidence: 1.0,
+            backfilled: false,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        let mut seen = vec![s.intraday_version()];
+        s.put_intraday(&isin(), &[p]).unwrap();
+        seen.push(s.intraday_version());
+        s.thin_intraday(t(0), TimeDelta::minutes(15)).unwrap();
+        seen.push(s.intraday_version());
+        s.delete_estimates_from(&isin(), t(0).date_naive()).unwrap();
+        seen.push(s.intraday_version());
+        s.delete_estimates(&isin()).unwrap();
+        seen.push(s.intraday_version());
+        assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+        // Reading changes nothing.
+        s.intraday(
+            &isin(),
+            TimeRange {
+                start: t(0),
+                end: t(60),
+            },
+        )
+        .unwrap();
+        assert_eq!(s.intraday_version(), *seen.last().unwrap());
     }
 
     #[test]
