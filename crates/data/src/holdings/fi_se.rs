@@ -408,7 +408,12 @@ struct State {
     listing_fetched: Option<Instant>,
     latest: Option<FiFile>,
     index: Option<Arc<FiIndex>>,
+    /// The file whose download or indexing last failed, and when.
+    failed: Option<(String, Instant)>,
 }
+
+/// Wait before trying again to download a quarter that failed.
+const DOWNLOAD_RETRY: Duration = Duration::from_secs(3600);
 
 /// Holdings from FI's quarterly files. Downloads each quarter's zip once
 /// and keeps an in-memory index of the latest one.
@@ -512,11 +517,38 @@ impl FiSwedenSource {
         {
             return Ok(idx.clone());
         }
-        let path = self.ensure_downloaded(&latest).await?;
-        let idx = Arc::new(tokio::task::spawn_blocking(move || FiIndex::build(&path)).await??);
-        tracing::info!(funds = idx.funds.len(), quarter = ?idx.quarter_end, "FI index built");
-        st.index = Some(idx.clone());
-        Ok(idx)
+        // After a failed download of a new quarter, keep serving the previous
+        // one and try again later rather than on every call.
+        if let Some(idx) = &st.index
+            && st.failed.as_ref().is_some_and(|(name, at)| {
+                *name == latest.file_name && at.elapsed() < DOWNLOAD_RETRY
+            })
+        {
+            return Ok(idx.clone());
+        }
+        match self.build_index(&latest).await {
+            Ok(idx) => {
+                tracing::info!(funds = idx.funds.len(), quarter = ?idx.quarter_end, "FI index built");
+                st.index = Some(idx.clone());
+                st.failed = None;
+                Ok(idx)
+            }
+            Err(e) => {
+                st.failed = Some((latest.file_name.clone(), Instant::now()));
+                match &st.index {
+                    Some(idx) => {
+                        tracing::warn!(file = %latest.file_name, error = %e, "new FI quarter unavailable; using the previous one");
+                        Ok(idx.clone())
+                    }
+                    None => Err(e),
+                }
+            }
+        }
+    }
+
+    async fn build_index(&self, file: &FiFile) -> Result<Arc<FiIndex>> {
+        let path = self.ensure_downloaded(file).await?;
+        Ok(Arc::new(tokio::task::spawn_blocking(move || FiIndex::build(&path)).await??))
     }
 }
 
@@ -726,6 +758,52 @@ mod tests {
         );
         assert!(dir.path().join(SOURCE_ID).join(LATEST).exists());
         assert!(!old.exists());
+    }
+
+    #[tokio::test]
+    async fn previous_quarter_is_kept_when_a_new_one_fails_to_download() {
+        let server = MockServer::start().await;
+        // First the current listing, then one naming a newer quarter.
+        Mock::given(method("GET"))
+            .and(path(LISTING_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string(LISTING_HTML))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let newer = "Fondinnehav_2026Q4_2027-02-15 10.00.zip";
+        let newer_listing = format!(
+            "<a href=\"/FondInnehavLista/download?filnamn={}\">x</a>{LISTING_HTML}",
+            newer.replace(' ', "%20")
+        );
+        Mock::given(method("GET"))
+            .and(path(LISTING_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string(newer_listing))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(DOWNLOAD_PATH))
+            .and(query_param("filnamn", LATEST))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_bytes()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(DOWNLOAD_PATH))
+            .and(query_param("filnamn", newer))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = FiSwedenConfig::new(dir.path());
+        cfg.base_url = server.uri();
+        cfg.listing_ttl = Duration::ZERO;
+        let src = FiSwedenSource::new(crate::http::client("test").unwrap(), cfg);
+        let q = FundQuery::isin(isin("SE0005993078"));
+        assert!(src.holdings(&q).await.unwrap().is_some());
+        // The newer quarter cannot be downloaded: the previous one still answers.
+        let snap = src.holdings(&q).await.unwrap().unwrap();
+        assert_eq!(snap.holdings.len(), 10);
     }
 
     #[tokio::test]

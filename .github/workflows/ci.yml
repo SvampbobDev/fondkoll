@@ -44,6 +44,20 @@ jobs:
           # Caches saved by a pull request are only visible to that pull request.
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
+      # A local build reports the version in Cargo.toml. Older than the latest release, its update check would offer
+      # that release as new and replace newer code with it, so bump it after each release.
+      - name: Version not older than the latest release
+        shell: pwsh
+        run: |
+          git fetch --tags --quiet
+          $latest = git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+              ForEach-Object { [version]$_.Substring(1) } | Sort-Object -Descending | Select-Object -First 1
+          $line = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)' | Select-Object -First 1
+          $version = [version]$line.Matches[0].Groups[1].Value
+          if ($latest -and $version -lt $latest) {
+              throw "version $version in Cargo.toml is older than the latest release v$latest; set it to $latest"
+          }
+
       - name: Format
         run: cargo fmt --all -- --check
 

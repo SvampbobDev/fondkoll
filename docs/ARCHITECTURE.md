@@ -64,8 +64,9 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   builds in another. Once both pass, a third (Linux) job attaches the exe and its `.sha256`, then the installer
   `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. The tests reuse CI's cache from `master` (shared-key
   `checks`); the release saves no cache, since a cache made on a tag is visible to that tag alone. Until the exe
-  is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is only what
-  local builds report.
+  is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is what
+  local builds report; after a release, set it to the released version (CI fails while it is older, so a local
+  build is never offered an older release as an update).
 * Installer: `installer/fondkoll.iss` (Inno Setup 6; the workflow installs it with Chocolatey if the runner lacks
   it). Per-user install in `%LOCALAPPDATA%\Programs\Fondkoll`, Start menu shortcut, uninstall entry
   `HKCU\…\Uninstall\SvampbobDev.Fondkoll_is1` (the `AppId` must never change). The in-app updater replaces
