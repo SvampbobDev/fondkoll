@@ -131,6 +131,8 @@ The header says what the estimate means in plain sentences:
   its id, the date of the holdings, the number of positions, how much of the fund the holdings list covers
   (**disclosed**), and how much of it has been matched to market symbols. *n still to look up* means symbol lookups
   are still running, which takes a while for a new fund.
+  *largest holdings re-weighted from avanza as of …* means the filing's largest holdings carry Avanza's newer weights
+  (see [Data sources](#data-sources)).
 - **Last official price exactly**, with all its decimals, and its source.
 - **Index model**: a statistical fit of the fund's past daily moves against index funds or indexes, e.g. *QQQ β
   1.05*. **β** (beta) is how strongly the fund has followed that index: 1.05 means 1.05% for each 1% move. **R²** (0
@@ -375,6 +377,7 @@ Under **Advanced**:
 | **Holdings sources, Official price sources** | Which sources to try for this fund, in order, instead of the defaults. |
 | **Index model** | Index funds or indexes for the index model, e.g. QQQ for a technology fund. Default ACWI (a world index fund). |
 | **Source keys** | The fund's id at a source, when the app cannot find it by ISIN, e.g. `avanza=363` or a US fund's ticker for sec_nport. |
+| **Newer weights from Avanza** | *default* follows the Data sources setting; *on* or *off* decides it for this fund alone. |
 
 ### General
 
@@ -409,6 +412,13 @@ The default order in which sources are tried for holdings and official prices, u
 
 Swedish funds disclose their holdings quarterly, so the holdings can be up to a few months old. That is the main
 reason estimates miss, and what the tuning in the How accurate tab corrects for.
+
+**Update the largest holdings with Avanza's newer weights** (on by default): a filing (fi_se, sec_nport) is two to
+three months old by the time it is published, while Avanza lists a fund's largest holdings about a month after the
+fact. When Avanza's list is newer, its holdings take Avanza's weights, holdings only Avanza lists are added, and
+the rest of the filing is scaled so the total stays the same. In a test on five Swedish funds this cut the tracking
+error by about a fifth on average. When a fund switches between the two, its last three months are estimated again
+with the weights it now uses.
 
 ### Symbol mappings
 

@@ -149,6 +149,7 @@ mod tests {
             source_id: "b".into(),
             holdings: vec![],
             country_weights: Vec::new(),
+            refresh: Default::default(),
         }))
     }
 

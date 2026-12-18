@@ -86,12 +86,12 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 `Engine::step` (`engine/src/engine.rs`) runs these phases in order. Each phase is cheap when it has nothing to do.
 The phases live in `engine/src/engine/`: `holdings.rs` (holdings, symbols), `navs.rs` (NAVs, regression, long
 history), `prices.rs` (references, live prices), `estimates.rs` (estimates, backfill), `finals.rs` (finals,
-accuracy) and `valuation.rs` (testing valuation points). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling and the snapshot.
+accuracy), `valuation.rs` (testing valuation points) and `weights.rs` (newer weights for filings). `engine.rs` keeps the `Engine` struct, `Sources`, `step`, scheduling and the snapshot.
 
 | Phase | What it does | Main helpers |
 |---|---|---|
 | `show_stored` | First step only, before any network call: loads each fund's last NAV, accuracy history and tested valuation points from the store and publishes, so the window shows the stored curve's last point (`FundView::stored_estimate`) until a live estimate replaces it. | `update_accuracy`, `load_valuation_fits` |
-| `ensure_holdings` | Loads holdings from the store or the fund's holdings chain; re-checks daily. Funds-of-funds are looked through (depth `LOOK_THROUGH_DEPTH`). | `data::chain::HoldingsChain`, `FundState::set_snapshot` |
+| `ensure_holdings` | Loads holdings from the store or the fund's holdings chain; re-checks daily. Funds-of-funds are looked through (depth `LOOK_THROUGH_DEPTH`). A filing (`SourceKind::Regulatory`) is fetched with Avanza's list of its largest holdings, kept inside it (`HoldingsSnapshot::refresh`); with `fresher_weights` on and the list newer, the fund uses `HoldingsSnapshot::reweighted` (before look-through). When a fund switches between the mix and the filing's own weights (`meta` `fresher_weights:<ISIN>`), its estimates of the last `REPLAY_DAYS` are deleted and replayed; older ones are kept (`engine/src/engine/weights.rs`). | `data::chain::HoldingsChain`, `FundState::set_snapshot` |
 | `resolve_some` | Maps holdings (ISIN/CUSIP/…) to Yahoo symbols, largest weight first, a chunk per step. Results cached in `resolutions`. | `data::resolve`, `FundState::resolve_next` |
 | `update_navs` | Fetches official NAVs (`NAV_HISTORY_DAYS`) via the fund's NAV chain. | `data::nav::NavChain` |
 | `fit_models` | Fits the whole-fund ridge regression of NAV returns on proxies (`MIN_MODEL_OBS` days). | `core::regression` |

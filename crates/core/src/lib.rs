@@ -25,7 +25,7 @@ pub use currency::{CountryCode, Currency, FxSnapshot};
 pub use error::CoreError;
 pub use estimate::{Bucket, Contribution, Estimate, EstimateInput, ResidualSignal};
 pub use fund::{FundSpec, NavPoint};
-pub use holding::{AssetClass, Holding, HoldingsSnapshot, SourceKind};
+pub use holding::{AssetClass, Holding, HoldingsSnapshot, NewerWeights, SourceKind, WeightRefresh};
 pub use ids::{Cusip, Figi, Isin, SecurityId, Sedol, Symbol};
 pub use portfolio::{Position, Total};
 pub use regression::{LinearModel, RegressionOptions};

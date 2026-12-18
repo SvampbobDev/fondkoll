@@ -217,6 +217,9 @@ pub struct HoldingsInfo {
     pub resolved_weight: f64,
     /// Holdings still waiting for symbol lookup.
     pub unresolved_pending: usize,
+    /// Source and date of the newer list the largest holdings were
+    /// re-weighted to, when they were.
+    pub reweighted: Option<(String, NaiveDate)>,
 }
 
 impl HoldingsInfo {

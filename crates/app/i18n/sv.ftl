@@ -177,6 +177,7 @@ header-holdings = Innehav: { $kind } ({ $source }) per { $date } · { $positions
     [one] 1 innehav
    *[other] { $positions } innehav
 } · { $disclosed } redovisat · { $mapped } kopplat till börssymboler
+header-holdings-reweighted = { " · " }största innehaven omviktade från { $source } per { $date }
 header-holdings-pending = { " · " }{ $n } kvar att slå upp
 header-kind-regulatory = myndighetsrapport
 header-kind-issuer = fondbolagets fil
@@ -438,6 +439,10 @@ settings-alert-move-hover = En skrivbordsavisering en gång per fond och dag nä
 settings-alert-nav = Avisera när fondkursen avviker
 settings-alert-nav-hover = En skrivbordsavisering när en fondkurs avviker minst så här mycket från den slutliga uppskattningen
 settings-off = av
+settings-on = på
+settings-fresher-weights = Uppdatera de största innehaven med Avanzas nyare vikter
+settings-fresher-weights-help = Rapporterna till myndigheterna är 2–3 månader gamla; Avanza visar de största innehaven ungefär en månad i efterhand. Används när Avanzas lista är nyare.
+settings-fund-fresher-weights = Nyare vikter från Avanza
 settings-data-folder = Datamapp
 settings-holdings-files = Filer med innehav
 settings-nav-files = Filer med fondkurser

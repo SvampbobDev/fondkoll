@@ -59,6 +59,10 @@ repo = "SvampbobDev/fondkoll"                 # GitHub releases to check
 [defaults]
 holdings = ["fi_se", "sec_nport", "manual", "avanza", "proxy"]
 nav = ["avanza", "yahoo", "manual"]
+# Re-weight the largest holdings of a filing (fi_se, sec_nport) to Avanza's newer
+# weights when Avanza's list is newer. A fund can turn it off with
+# fresher_weights = false.
+fresher_weights = true
 
 # Proxy symbols per country (ISO code, or "default"), replacing the bundled
 # table in config/proxies.toml for that country. Used for holdings whose
@@ -93,6 +97,8 @@ hedged = false
 # How many units you own; the window shows the value and today's gain. It can
 # also take an amount in kr and turns it into units.
 # units = 12.4
+# Use the filing's own weights for this fund (see [defaults] fresher_weights).
+# fresher_weights = false
 
 # A US mutual fund from SEC N-PORT (needs sec_user_agent).
 # [[fund]]

@@ -530,6 +530,7 @@ mod tests {
                         holding("JP3435000009", 0.1, "JP"),
                     ],
                     country_weights: Vec::new(),
+                    refresh: Default::default(),
                 },
                 &tables,
             );

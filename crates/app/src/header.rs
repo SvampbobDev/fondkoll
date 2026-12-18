@@ -250,6 +250,13 @@ fn details(ui: &mut Ui, f: &FundView) {
             disclosed = share(h.disclosed_weight, 1),
             mapped = share(h.resolved_weight, 1)
         );
+        if let Some((source, as_of)) = &h.reweighted {
+            text.push_str(&t!(
+                "header-holdings-reweighted",
+                source = source,
+                date = locale::long_date(*as_of)
+            ));
+        }
         if h.unresolved_pending > 0 {
             text.push_str(&t!("header-holdings-pending", n = h.unresolved_pending));
         }

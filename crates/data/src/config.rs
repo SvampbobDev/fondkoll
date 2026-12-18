@@ -103,6 +103,9 @@ pub struct Defaults {
     /// NAV sources tried in order.
     #[serde(default = "default_nav")]
     pub nav: Vec<String>,
+    /// Re-weight a filing's largest holdings to Avanza's newer weights.
+    #[serde(default = "yes")]
+    pub fresher_weights: bool,
 }
 
 fn default_holdings() -> Vec<String> {
@@ -120,6 +123,7 @@ impl Default for Defaults {
         Defaults {
             holdings: default_holdings(),
             nav: default_nav(),
+            fresher_weights: true,
         }
     }
 }
@@ -200,6 +204,8 @@ pub struct FundConfig {
     /// How many units of the fund you own; the window shows its value and
     /// today's gain from it.
     pub units: Option<f64>,
+    /// Overrides `[defaults] fresher_weights` for this fund.
+    pub fresher_weights: Option<bool>,
 }
 
 fn default_valuation() -> ValuationPoint {
@@ -520,6 +526,11 @@ impl Config {
         self.funds.iter().find(|f| f.isin == *isin)
     }
 
+    /// Whether the fund's largest holdings take Avanza's newer weights.
+    pub fn fresher_weights(&self, fund: &FundConfig) -> bool {
+        fund.fresher_weights.unwrap_or(self.defaults.fresher_weights)
+    }
+
     pub fn holdings_order<'a>(&'a self, fund: &'a FundConfig) -> &'a [String] {
         fund.holdings.as_deref().unwrap_or(&self.defaults.holdings)
     }
@@ -804,5 +815,19 @@ mod tests {
         assert_eq!(cfg.path.as_deref(), Some(p.as_path()));
         assert_eq!(Config::locate(Some(&p)), Some(p.clone()));
         assert_eq!(cfg.database_path().file_name().unwrap(), "fondkoll.sqlite");
+    }
+
+    #[test]
+    fn fresher_weights_default_on_and_per_fund() {
+        let fund = "[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\n";
+        let on = Config::from_toml(fund).unwrap();
+        assert!(on.fresher_weights(&on.funds[0]));
+        let off = Config::from_toml(&format!("[defaults]\nfresher_weights = false\n{fund}")).unwrap();
+        assert!(!off.fresher_weights(&off.funds[0]));
+        let fund_on = Config::from_toml(&format!(
+            "[defaults]\nfresher_weights = false\n{fund}fresher_weights = true\n"
+        ))
+        .unwrap();
+        assert!(fund_on.fresher_weights(&fund_on.funds[0]));
     }
 }

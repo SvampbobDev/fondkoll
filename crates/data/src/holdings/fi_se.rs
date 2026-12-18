@@ -290,6 +290,7 @@ impl FiFundReport {
             source_id: SOURCE_ID.to_owned(),
             holdings,
             country_weights: Vec::new(),
+            refresh: Default::default(),
         })
     }
 }

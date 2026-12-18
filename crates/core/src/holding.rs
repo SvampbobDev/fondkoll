@@ -67,6 +67,38 @@ pub struct HoldingsSnapshot {
     /// undisclosed remainder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub country_weights: Vec<(CountryCode, f64)>,
+    /// A newer list of the largest holdings from another source, and
+    /// whether the weights above are re-weighted to it.
+    #[serde(default, skip_serializing_if = "WeightRefresh::is_empty")]
+    pub refresh: WeightRefresh,
+}
+
+/// A newer list of a fund's largest holdings, from another source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewerWeights {
+    pub source_id: String,
+    pub as_of: NaiveDate,
+    pub holdings: Vec<Holding>,
+}
+
+/// Newer weights for a filing's largest holdings (see
+/// [`HoldingsSnapshot::reweighted`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeightRefresh {
+    /// A newer list was looked for, whether or not one was found.
+    #[serde(default)]
+    pub checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer: Option<NewerWeights>,
+    /// The holdings' weights are the mix, not the filing's own.
+    #[serde(default)]
+    pub applied: bool,
+}
+
+impl WeightRefresh {
+    pub fn is_empty(&self) -> bool {
+        *self == WeightRefresh::default()
+    }
 }
 
 impl HoldingsSnapshot {
@@ -105,6 +137,60 @@ impl HoldingsSnapshot {
     /// Sum of the listed weights. For a top-10 factsheet this is well below 1.
     pub fn disclosed_weight(&self) -> f64 {
         self.holdings.iter().map(|h| h.weight).sum()
+    }
+
+    /// These holdings with the weights of `refresh.newer` where it lists
+    /// them: its holdings get its weights, those it adds are appended, and
+    /// the others are scaled so the listed total stays the same (down to
+    /// zero, never below). Entries without an identifier are ignored. `None`
+    /// when there is no newer list, it is not later than `as_of`, or it
+    /// shares no holding with this one.
+    pub fn reweighted(&self) -> Option<HoldingsSnapshot> {
+        let newer = self.refresh.newer.as_ref().filter(|n| n.as_of > self.as_of)?;
+        let listed: Vec<&Holding> = newer.holdings.iter().filter(|h| h.id.is_some()).collect();
+        let newer_weight = |h: &Holding| {
+            h.id.as_ref()
+                .and_then(|id| listed.iter().find(|n| n.id.as_ref() == Some(id)))
+                .map(|n| n.weight)
+        };
+        let matched: f64 = self
+            .holdings
+            .iter()
+            .filter(|h| newer_weight(h).is_some())
+            .map(|h| h.weight)
+            .sum();
+        if !self.holdings.iter().any(|h| newer_weight(h).is_some()) {
+            return None;
+        }
+        let total = self.disclosed_weight();
+        let listed_total: f64 = listed.iter().map(|h| h.weight).sum();
+        let rest = total - matched;
+        let k = if rest.abs() < 1e-12 {
+            1.0
+        } else {
+            ((total - listed_total) / rest).max(0.0)
+        };
+        let mut holdings: Vec<Holding> = self
+            .holdings
+            .iter()
+            .map(|h| Holding {
+                weight: newer_weight(h).unwrap_or(h.weight * k),
+                ..h.clone()
+            })
+            .collect();
+        for n in &listed {
+            if !self.holdings.iter().any(|h| h.id == n.id) {
+                holdings.push((*n).clone());
+            }
+        }
+        Some(HoldingsSnapshot {
+            holdings,
+            refresh: WeightRefresh {
+                applied: true,
+                ..self.refresh.clone()
+            },
+            ..self.clone()
+        })
     }
 
     /// Weight not described by any listed holding (never negative).
@@ -248,6 +334,7 @@ mod tests {
             source_id: "test".into(),
             holdings,
             country_weights: Vec::new(),
+            refresh: Default::default(),
         }
     }
 
@@ -366,5 +453,122 @@ mod tests {
         let inner = snap(FUND2, vec![h(Some(A), 1.0, AssetClass::Equity)]);
         let flat = look_through(&root, |_| Some(inner.clone()), 0);
         assert_eq!(flat[0].holding.name, FUND2);
+    }
+
+    // ------------------------------------------------- re-weighting
+
+    const RA: &str = "US0378331005";
+    const RB: &str = "US5949181045";
+    const RC: &str = "US67066G1040";
+    const RD: &str = "US0231351067";
+    const RE: &str = "US02079K1079";
+    const RF: &str = "US11135F1012";
+
+    fn day(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    /// A filing as of 2026-09-30: A 10 %, B 10 %, C 30 %, D 50 %.
+    fn filing(newer: Option<(&str, Vec<Holding>)>) -> HoldingsSnapshot {
+        let mut s = snap(
+            ROOT,
+            vec![
+                h(Some(RA), 0.10, AssetClass::Equity),
+                h(Some(RB), 0.10, AssetClass::Equity),
+                h(Some(RC), 0.30, AssetClass::Equity),
+                h(Some(RD), 0.50, AssetClass::Equity),
+            ],
+        );
+        s.refresh.checked = true;
+        s.refresh.newer = newer.map(|(as_of, holdings)| NewerWeights {
+            source_id: "avanza".into(),
+            as_of: day(as_of),
+            holdings,
+        });
+        s
+    }
+
+    fn weight(s: &HoldingsSnapshot, id: &str) -> f64 {
+        let id = SecurityId::Isin(isin(id));
+        s.holdings.iter().find(|h| h.id.as_ref() == Some(&id)).unwrap().weight
+    }
+
+    #[test]
+    fn reweight_moves_listed_holdings_and_scales_the_rest() {
+        let f = filing(Some((
+            "2026-11-30",
+            vec![
+                h(Some(RA), 0.15, AssetClass::Equity),
+                h(Some(RB), 0.05, AssetClass::Equity),
+            ],
+        )));
+        let m = f.reweighted().unwrap();
+        assert_relative_eq!(weight(&m, RA), 0.15, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RB), 0.05, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RC), 0.30, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RD), 0.50, epsilon = 1e-12);
+        assert_relative_eq!(m.disclosed_weight(), 1.0, epsilon = 1e-12);
+        assert!(m.refresh.applied);
+        assert_eq!((m.as_of, m.source_id.as_str()), (f.as_of, f.source_id.as_str()));
+    }
+
+    #[test]
+    fn holdings_only_avanza_lists_are_added() {
+        let mut e = h(Some(RE), 0.10, AssetClass::Equity);
+        e.name = "Alphabet".into();
+        let f = filing(Some(("2026-11-30", vec![h(Some(RA), 0.20, AssetClass::Equity), e])));
+        let m = f.reweighted().unwrap();
+        let k = (1.0 - 0.30) / (1.0 - 0.10);
+        assert_relative_eq!(weight(&m, RA), 0.20, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RE), 0.10, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RC), 0.30 * k, epsilon = 1e-12);
+        assert_relative_eq!(weight(&m, RD), 0.50 * k, epsilon = 1e-12);
+        assert_relative_eq!(m.disclosed_weight(), 1.0, epsilon = 1e-12);
+        assert!(m.holdings.iter().any(|x| x.name == "Alphabet"));
+    }
+
+    #[test]
+    fn entries_without_an_identifier_are_ignored() {
+        let alone = filing(Some(("2026-11-30", vec![h(Some(RA), 0.20, AssetClass::Equity)])));
+        let with_future = filing(Some((
+            "2026-11-30",
+            vec![h(Some(RA), 0.20, AssetClass::Equity), h(None, 0.05, AssetClass::Other)],
+        )));
+        assert_eq!(
+            alone.reweighted().unwrap().holdings,
+            with_future.reweighted().unwrap().holdings
+        );
+    }
+
+    #[test]
+    fn rest_never_goes_negative() {
+        let f = filing(Some((
+            "2026-11-30",
+            vec![
+                h(Some(RA), 0.60, AssetClass::Equity),
+                h(Some(RB), 0.50, AssetClass::Equity),
+            ],
+        )));
+        let m = f.reweighted().unwrap();
+        assert_eq!(weight(&m, RC), 0.0);
+        assert_eq!(weight(&m, RD), 0.0);
+    }
+
+    #[test]
+    fn not_newer_or_no_match_gives_none() {
+        let same_day = filing(Some(("2026-09-30", vec![h(Some(RA), 0.20, AssetClass::Equity)])));
+        assert!(same_day.reweighted().is_none());
+        let no_match = filing(Some(("2026-11-30", vec![h(Some(RF), 0.20, AssetClass::Equity)])));
+        assert!(no_match.reweighted().is_none());
+        assert!(filing(None).reweighted().is_none());
+    }
+
+    #[test]
+    fn old_snapshot_json_still_reads() {
+        let json =
+            r#"{"fund":"SE0003299999","as_of":"2026-09-30","source":"regulatory","source_id":"fi_se","holdings":[]}"#;
+        let s: HoldingsSnapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(s.refresh, WeightRefresh::default());
+        assert!(!serde_json::to_string(&s).unwrap().contains("refresh"));
     }
 }
