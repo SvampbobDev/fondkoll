@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fondkoll_data::Config;
-use fondkoll_engine::{AccuracyView, Snapshot, status_summary};
+use fondkoll_engine::{AccuracyView, HoldingsInfo, Snapshot, status_summary};
 
 struct Args {
     config: Option<PathBuf>,
@@ -285,6 +285,12 @@ fn pct(x: f64) -> String {
     format!("{:+.2}%", x * 100.0)
 }
 
+/// The line saying the largest holdings carry a newer list's weights.
+fn reweighted_line(h: &HoldingsInfo) -> Option<String> {
+    let (source, as_of) = h.reweighted.as_ref()?;
+    Some(format!("  largest holdings re-weighted from {source} as of {as_of}"))
+}
+
 fn print_snapshot(snap: &Snapshot) {
     for f in &snap.funds {
         println!("{} ({})", f.name, f.isin);
@@ -298,6 +304,9 @@ fn print_snapshot(snap: &Snapshot) {
                 h.disclosed_weight * 100.0,
                 h.resolved_weight * 100.0
             );
+            if let Some(line) = reweighted_line(h) {
+                println!("{line}");
+            }
         }
         if let Some(r) = f.reference {
             println!("  measured from: {}", r.format("%Y-%m-%d %H:%M UTC"));
@@ -412,5 +421,30 @@ fn truncate(s: &str, n: usize) -> String {
         s.to_owned()
     } else {
         s.chars().take(n - 1).chain(std::iter::once('…')).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_console_says_when_holdings_are_reweighted() {
+        let mut h = HoldingsInfo {
+            source_id: "fi_se".into(),
+            source_kind: fondkoll_core::SourceKind::Regulatory,
+            as_of: "2026-09-30".parse().unwrap(),
+            count: 3,
+            disclosed_weight: 1.0,
+            resolved_weight: 1.0,
+            unresolved_pending: 0,
+            reweighted: None,
+        };
+        assert_eq!(reweighted_line(&h), None);
+        h.reweighted = Some(("avanza".into(), "2026-11-30".parse().unwrap()));
+        assert_eq!(
+            reweighted_line(&h).as_deref(),
+            Some("  largest holdings re-weighted from avanza as of 2026-11-30")
+        );
     }
 }
