@@ -1410,7 +1410,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fondkoll"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "fondkoll-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "approx",
  "chrono",
@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "fondkoll-data"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "approx",
  "async-trait",
@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "fondkoll-engine"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "approx",
  "async-trait",
