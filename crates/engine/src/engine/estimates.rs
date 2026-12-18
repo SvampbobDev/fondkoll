@@ -11,7 +11,7 @@ impl Engine {
 
     pub(super) fn context(&self, i: usize, now: DateTime<Utc>) -> Result<Option<ModelContext<'_>>, String> {
         let f = &self.funds[i];
-        let (Some(r), _) = f.valuation_window(&self.sources.calendar, now) else {
+        let (Some(r), next) = f.valuation_window(&self.sources.calendar, now) else {
             return Err("no valuation point in the last 30 days".into());
         };
         let Some(reference) = self.references.get(&r) else {
@@ -27,6 +27,7 @@ impl Engine {
             fund: f,
             reference,
             r,
+            next,
             base_currency: self.cfg.base_currency,
             proxies: &self.tables.proxies,
             calendar: &*self.sources.calendar,

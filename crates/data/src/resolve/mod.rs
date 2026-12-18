@@ -38,7 +38,7 @@ pub struct CachedResolution {
     pub fetched_at: DateTime<Utc>,
 }
 
-/// Persistent store for resolutions (SQLite from stage 3, memory in tests).
+/// Persistent store for resolutions (the SQLite `Store`, memory in tests).
 #[async_trait]
 pub trait ResolutionCache: Send + Sync {
     async fn get(&self, id: &SecurityId) -> Result<Option<CachedResolution>>;
@@ -128,11 +128,6 @@ impl CompositeResolver {
     /// Manual identifier → symbol mappings from config.
     pub fn with_overrides(mut self, overrides: HashMap<SecurityId, Symbol>) -> Self {
         self.overrides = overrides;
-        self
-    }
-
-    pub fn with_policy(mut self, policy: CachePolicy) -> Self {
-        self.policy = policy;
         self
     }
 

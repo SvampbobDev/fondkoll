@@ -194,7 +194,7 @@ impl Engine {
                 let Some(start) = ReplayStart::new(bars, prev, &currencies, &wanted, f.cfg.fx_fixing) else {
                     continue;
                 };
-                let ctx = start.context(self, f);
+                let ctx = start.context(self, f, at);
                 // The day's curve: an estimate at each bar end of the fund's
                 // own listings.
                 let mut times: BTreeSet<DateTime<Utc>> = bar_ends(bars, &own, interval)
@@ -384,12 +384,14 @@ impl ReplayStart {
         Some(ReplayStart { r, reference, fixes })
     }
 
-    /// The model context for fund `f` replayed from this start.
-    pub(super) fn context<'a>(&'a self, engine: &'a Engine, f: &'a FundState) -> ModelContext<'a> {
+    /// The model context for fund `f` replayed from this start to the
+    /// valuation instant `next`.
+    pub(super) fn context<'a>(&'a self, engine: &'a Engine, f: &'a FundState, next: DateTime<Utc>) -> ModelContext<'a> {
         ModelContext {
             fund: f,
             reference: &self.reference,
             r: self.r,
+            next: Some(next),
             base_currency: engine.cfg.base_currency,
             proxies: &engine.tables.proxies,
             calendar: &*engine.sources.calendar,

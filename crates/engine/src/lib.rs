@@ -16,14 +16,13 @@ pub mod updater;
 pub mod view;
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
 use chrono::{NaiveDate, Utc};
 use fondkoll_data::Config;
 use tokio::sync::{mpsc, watch};
 
 pub use accuracy::Tuning;
-pub use engine::{Engine, Sources, StepOutcome, status_label, status_summary};
+pub use engine::{Engine, Sources, StepOutcome, status_summary};
 pub use health::{SourceHealth, SourceRole};
 pub use updater::{UpdateState, Updater};
 pub use view::{
@@ -72,7 +71,6 @@ pub struct EngineHandle {
     snapshot: watch::Receiver<Arc<Snapshot>>,
     commands: mpsc::UnboundedSender<Command>,
     config: watch::Sender<(Arc<Config>, Option<String>)>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl EngineHandle {
@@ -94,14 +92,6 @@ impl EngineHandle {
     pub fn reload(&self, cfg: Config, config_note: Option<String>) {
         self.config.send_replace((Arc::new(cfg), config_note));
     }
-
-    /// Stop the engine and wait for its thread.
-    pub fn shutdown(mut self) {
-        let _ = self.commands.send(Command::Shutdown);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
 }
 
 impl Drop for EngineHandle {
@@ -116,7 +106,7 @@ pub fn start(cfg: Config, config_note: Option<String>, notify: Notify, alerts: A
     let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot::default()));
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (cfg_tx, cfg_rx) = watch::channel((Arc::new(cfg), config_note.clone()));
-    let thread = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("fondkoll-engine".into())
         .spawn(move || {
             let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -137,7 +127,6 @@ pub fn start(cfg: Config, config_note: Option<String>, notify: Notify, alerts: A
         snapshot: snap_rx,
         commands: cmd_tx,
         config: cfg_tx,
-        thread: Some(thread),
     }
 }
 

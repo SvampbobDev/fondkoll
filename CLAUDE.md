@@ -26,7 +26,7 @@ cargo test -p fondkoll-data live_yahoo -- --ignored  # live network tests are #[
 ```
 
 Every change should end with fmt, clippy `-D warnings` and the workspace tests passing. Logging: set
-`FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Releases are made on GitHub (Releases → Draft a new release, tag `vX.Y.Z`, publish);
+`FONDKOLL_LOG` (an `EnvFilter`, e.g. `fondkoll_engine=debug`). Releases are made on GitHub (Releases → Draft a new release, tag `vX.Y.Z`, publish; then set `version` in `Cargo.toml` to it, or CI fails);
 `.github/workflows/release.yml` builds the tag and attaches the program, and the app's update check finds it
 (`docs/ARCHITECTURE.md`, Updates). Release builds use the Windows GUI subsystem, so
 stdout is not visible; use `--once` for console output. The window app also logs to `<data_dir>/logs`.

@@ -49,11 +49,6 @@ impl Engine {
         }
     }
 
-    /// Test candidate valuation points for one fund whose last test is
-    /// missing, a week old, or did not include its current setting. Its
-    /// past days (as far as 15-minute bars reach) are replayed at each
-    /// candidate without tuning, and each candidate is scored against the
-    /// published NAV returns.
     /// Each fund's stored test result, read once.
     pub(super) fn load_valuation_fits(&mut self) {
         for f in &mut self.funds {
@@ -70,6 +65,11 @@ impl Engine {
         }
     }
 
+    /// Test candidate valuation points for one fund whose last test is
+    /// missing, a week old, or did not include its current setting. Its
+    /// past days (as far as 15-minute bars reach) are replayed at each
+    /// candidate without tuning, and each candidate is scored against the
+    /// published NAV returns.
     pub(super) async fn fit_valuation_points(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) {
         let today = now.date_naive();
         self.load_valuation_fits();
@@ -140,7 +140,7 @@ impl Engine {
                             return None;
                         }
                         let s = ReplayStart::new(&bars, prev, &currencies, &wanted, c.fx_fixing)?;
-                        s.context(self, f)
+                        s.context(self, f, at)
                             .estimate(&HistoricalPrices::new(&bars, at, &currencies), at)
                             .ok()
                             .flatten()

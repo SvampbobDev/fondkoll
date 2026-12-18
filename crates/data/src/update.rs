@@ -25,6 +25,9 @@ use crate::http;
 pub const GITHUB_API: &str = "https://api.github.com";
 /// Largest program accepted for download.
 const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
+/// Time allowed for one release download, in place of the client's 60 s:
+/// the program is ~20 MB, more than a slow connection fetches in a minute.
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// `MAJOR.MINOR.PATCH` with an optional pre-release (`1.2.0-beta.1`), which
 /// sorts before the release itself.
@@ -308,7 +311,7 @@ impl GitHubReleases {
                 detail: format!("{url} is not a release file of {}", self.repo),
             });
         }
-        let resp = self.client.get(url).send().await?;
+        let resp = self.client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await?;
         if !resp.status().is_success() {
             return Err(DataError::Status {
                 url: url.into(),

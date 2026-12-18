@@ -26,7 +26,7 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 ```
 
 * `engine/src/lib.rs`: `start()` spawns the thread and `run()`. `EngineHandle` gives the UI `snapshot()`,
-  `refresh()`, `reload(cfg, note)`, `config()` and `shutdown()`.
+  `refresh()`, `reload(cfg, note)` and `config()`; dropping it stops the engine.
 * `run()` loops `Engine::step`, then sleeps until `Engine::next_run`: at once while there is more work (symbol
   resolution), `refresh_seconds` while a relevant market is open, otherwise until the next market open or valuation
   instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine, unless it
@@ -64,8 +64,9 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
   builds in another. Once both pass, a third (Linux) job attaches the exe and its `.sha256`, then the installer
   `fondkoll-setup-windows-x86_64.exe` and its `.sha256`. The tests reuse CI's cache from `master` (shared-key
   `checks`); the release saves no cache, since a cache made on a tag is visible to that tag alone. Until the exe
-  is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is only what
-  local builds report.
+  is attached the app ignores the release; it always ignores pre-releases. `version` in `Cargo.toml` is what
+  local builds report; after a release, set it to the released version (CI fails while it is older, so a local
+  build is never offered an older release as an update).
 * Installer: `installer/fondkoll.iss` (Inno Setup 6; the workflow installs it with Chocolatey if the runner lacks
   it). Per-user install in `%LOCALAPPDATA%\Programs\Fondkoll`, Start menu shortcut, uninstall entry
   `HKCU\…\Uninstall\SvampbobDev.Fondkoll_is1` (the `AppId` must never change). The in-app updater replaces
@@ -104,7 +105,7 @@ accuracy), `valuation.rs` (testing valuation points) and `weights.rs` (newer wei
 | `check_alerts` | Desktop alerts (`[alerts]`): an estimate past `estimate_move` %, once per fund and valuation window; a new NAV that differs from the final estimate by `nav_difference` %. Sent ones are kept in `meta` (`alert_move:`/`alert_nav:<ISIN>`). Each is an `Alert` (data, no text); the app's `AlertSink` words it in the window's language and shows it with notify-rust. | `engine/src/engine/alerts.rs` |
 | `fit_valuation_points` | Once a week, one fund per step: replays the days 15-minute bars reach at each `Candidate` (16:00, close 18:00 and close 23:00 in the fund's time zone, with and without the 16:00 London fixing, plus the current setting), untuned, and scores each against the NAV returns (`core::ValuationFit`: R² on the days every candidate has, outliers dropped). Stored in `meta` (`valuation_fit:<ISIN>`); the Accuracy tab shows it and suggests a clearly better setting. | `engine/src/engine/valuation.rs`, `finals::ReplayStart` |
 | `load_history` | Once per fund (one fund per step), fetches `HISTORY_YEARS` of NAVs for the history view; marks `nav_history:<ISIN>` in `meta`. | `NavChain` |
-| `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored. | `QuoteSource::history`, `PriceHistory::daily_closes` |
+| `load_daily_bars` | Keeps daily closes (`1d` in `bars`) for the history view up to date, one symbol per step, once a day (`daily:<symbol>` in `meta`; after a failed fetch again in `DAILY_RETRY`): benchmarks (each fund's proxies and `benchmarks` from the config) and the USD rates of NAV, benchmark and base currencies (`Engine::daily_symbols`). A benchmark's currency is kept in `meta` (`daily_currency_key`). Today's still-moving bar is not stored; a listing's bars are dated on its exchange (`PriceHistory::trading_date`). | `QuoteSource::history`, `PriceHistory::daily_closes` |
 
 ## The estimate
 
@@ -114,7 +115,9 @@ market's last close before that time); parsing and instant maths are in `core/sr
 `data/src/calendar/`.
 
 1. **Signals** (`engine/src/model.rs` + `engine/src/pricing.rs`). Each holding gets the best signal: own listing
-   traded since `R` (`Live`) → ADR/GDR (`AltListing`, from `config/alt_listings.toml`) → country proxy while its
+   traded since `R` (`Live`) → `Closed` if its market stays shut until the next valuation instant (a holiday: the NAV
+   keeps its last close, and the residual's country model uses FX only for such a country) → ADR/GDR (`AltListing`,
+   from `config/alt_listings.toml`) → country proxy while its
    market is closed (`Proxy`, from `config/proxies.toml`) → `Closed` (flat, and known to be: the market's
    calendar shows no session since `R`) → `Stale` (flat, though the market has traded) → `Untracked` (no listing).
 2. **Sum** (`core/src/estimate.rs`, `Estimate::compute`). Contribution = `w · ((1+r)(1+fx) − 1)`; hedged share

@@ -24,12 +24,12 @@
 //! otherwise until the next market open or valuation point (at most 15 min).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use fondkoll_core::{
     Candidate, Currency, FundSpec, FxFixing, FxSnapshot, HoldingsSnapshot, Isin, LinearModel, NavPoint,
-    RegressionOptions, SecurityId, SignalStatus, Symbol, ValuationFit,
+    RegressionOptions, SecurityId, Symbol, ValuationFit,
 };
 use fondkoll_data::exchanges::by_yahoo_symbol;
 use fondkoll_data::holdings::{
@@ -40,7 +40,7 @@ use fondkoll_data::nav::{AvanzaNavSource, ManualNavSource, YahooNavSource};
 use fondkoll_data::resolve::{OpenFigiResolver, ResolutionCache, YahooSearchResolver};
 use fondkoll_data::yahoo::{INTRADAY_RANGE_DAYS, fx_symbol};
 use fondkoll_data::{
-    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, HoldingsSource, Interval,
+    AttemptOutcome, Config, FinalEstimate, FundQuery, FxSource, HoldingsChain, HoldingsSource, Interval, IntradayPoint,
     MarketCalendar, NavChain, NavSource, PriceHistory, QuoteSource, Store, SymbolResolver, TimeRange, TomlCalendar,
     YahooSource,
 };
@@ -87,12 +87,15 @@ const MAX_DAILY_RETURN: f64 = 0.25;
 const AFTER_CLOSE_GRACE: TimeDelta = TimeDelta::minutes(20);
 /// Saved reference prices are kept this long.
 const REFERENCE_RETENTION: TimeDelta = TimeDelta::days(14);
-/// Longest sleep while nothing is open.
 /// How long after an FX fixing its 5-minute bar is asked for.
 const FX_FIX_DELAY: TimeDelta = TimeDelta::minutes(6);
 /// Wait between attempts to fetch FX at fixings.
 const FX_FIX_RETRY: TimeDelta = TimeDelta::minutes(5);
+/// Wait before fetching a symbol's daily closes again after a failure.
+const DAILY_RETRY: TimeDelta = TimeDelta::minutes(30);
+/// Longest sleep while nothing is open.
 const MAX_IDLE: TimeDelta = TimeDelta::minutes(15);
+/// Errors kept in the status for the UI.
 const MAX_ERRORS: usize = 8;
 
 /// Holdings source ids the engine handles itself rather than the chain.
@@ -243,9 +246,21 @@ pub struct Engine {
     fx_fixes_tried: Option<DateTime<Utc>>,
     /// Day old intraday points were last thinned.
     thinned_on: Option<NaiveDate>,
-    /// Symbols whose daily closes were brought up to date, and on which day.
-    daily_checked: HashMap<Symbol, NaiveDate>,
+    /// When each symbol's daily closes are next due: tomorrow once brought up
+    /// to date, sooner after a failed fetch.
+    daily_due: HashMap<Symbol, DateTime<Utc>>,
+    /// Each fund's intraday series since its valuation instant as last read
+    /// for a snapshot, with the store's `intraday_version` then: read again
+    /// only after a change, not for every snapshot.
+    series_cache: Mutex<HashMap<Isin, CachedSeries>>,
     status: EngineStatus,
+}
+
+#[derive(Debug)]
+struct CachedSeries {
+    r: DateTime<Utc>,
+    version: u64,
+    points: Vec<IntradayPoint>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -281,7 +296,8 @@ impl Engine {
             fx_fixes: HashMap::new(),
             fx_fixes_tried: None,
             thinned_on: None,
-            daily_checked: HashMap::new(),
+            daily_due: HashMap::new(),
+            series_cache: Mutex::default(),
             status: EngineStatus::default(),
         };
         engine.forget_changed_valuations();
@@ -420,20 +436,36 @@ impl Engine {
 
     // ---------------------------------------------------------------- views
 
+    /// A fund's intraday series since its valuation instant `r`.
+    fn series(&self, isin: &Isin, r: DateTime<Utc>, now: DateTime<Utc>) -> Vec<IntradayPoint> {
+        let store = &self.sources.store;
+        let version = store.intraday_version();
+        let mut cache = self.series_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.get(isin)
+            && c.r == r
+            && c.version == version
+        {
+            return c.points.clone();
+        }
+        let points = store.intraday(isin, since_valuation(r, now)).unwrap_or_default();
+        cache.insert(
+            *isin,
+            CachedSeries {
+                r,
+                version,
+                points: points.clone(),
+            },
+        );
+        points
+    }
+
     pub fn snapshot(&self, now: DateTime<Utc>) -> Snapshot {
         let funds = self
             .funds
             .iter()
             .map(|f| {
                 let (reference, next) = f.valuation_window(&self.sources.calendar, now);
-                let series = match reference {
-                    Some(r) => self
-                        .sources
-                        .store
-                        .intraday(&f.spec.isin, since_valuation(r, now))
-                        .unwrap_or_default(),
-                    None => Vec::new(),
-                };
+                let series = reference.map(|r| self.series(&f.spec.isin, r, now)).unwrap_or_default();
                 let model_used = f
                     .model
                     .as_ref()
@@ -525,8 +557,6 @@ fn gaps(r: DateTime<Utc>, stored: &[DateTime<Utc>], now: DateTime<Utc>, min_gap:
         .collect()
 }
 
-/// The quote currency of a `USD{CCY}=X` FX symbol.
-/// `symbols` plus the USD→currency FX symbols for `currencies`.
 /// End times of the bars at `interval` of `symbols`.
 fn bar_ends<'a>(
     bars: &'a HashMap<Symbol, PriceHistory>,
@@ -540,6 +570,7 @@ fn bar_ends<'a>(
         .flat_map(move |h| h.bars.iter().map(move |b| b.ts + step))
 }
 
+/// `symbols` plus the USD→currency FX symbols for `currencies`.
 fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symbol> {
     let fx = currencies
         .iter()
@@ -548,6 +579,7 @@ fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symb
     symbols.into_iter().chain(fx).collect()
 }
 
+/// The quote currency of a `USD{CCY}=X` FX symbol.
 fn fx_currency(s: &Symbol) -> Option<Currency> {
     s.as_str().strip_prefix("USD")?.strip_suffix("=X")?.parse().ok()
 }
@@ -557,13 +589,9 @@ pub fn status_summary(view: &EstimateView) -> String {
     view.by_status
         .iter()
         .filter(|(_, b)| b.weight.abs() > 1e-9)
-        .map(|(s, b)| format!("{} {:.1}%", status_label(*s), b.weight * 100.0))
+        .map(|(s, b)| format!("{} {:.1}%", s.label(), b.weight * 100.0))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-pub fn status_label(s: SignalStatus) -> &'static str {
-    s.label()
 }
 
 #[cfg(test)]
@@ -572,6 +600,46 @@ mod tests {
 
     fn t(s: &str) -> DateTime<Utc> {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn snapshots_show_points_stored_since_the_last_one() {
+        use fondkoll_data::ResidualPart;
+
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "data_dir = \"{}\"\n[[fund]]\nisin = \"SE0000538944\"\nname = \"Tech\"\nvaluation_point = \"16:00 Europe/Stockholm\"\n",
+            dir.path().display().to_string().replace('\\', "/")
+        );
+        let cfg = Config::from_toml(&toml).unwrap();
+        let e = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());
+        let isin: Isin = "SE0000538944".parse().unwrap();
+        let point = |ts: &str| IntradayPoint {
+            ts: t(ts),
+            nav_return: 0.01,
+            base_return: 0.01,
+            fx_return: 0.0,
+            coverage: 1.0,
+            confidence: 0.8,
+            backfilled: false,
+            residual: ResidualPart::default(),
+            scale: 1.0,
+        };
+        let now = t("2026-12-16T12:00:00Z");
+        let len = |e: &Engine| e.snapshot(now).funds[0].series.len();
+        e.sources
+            .store
+            .put_intraday(&isin, &[point("2026-12-16T10:00:00Z")])
+            .unwrap();
+        assert_eq!(len(&e), 1);
+        assert_eq!(len(&e), 1);
+        e.sources
+            .store
+            .put_intraday(&isin, &[point("2026-12-16T11:00:00Z")])
+            .unwrap();
+        assert_eq!(len(&e), 2);
+        e.sources.store.delete_estimates(&isin).unwrap();
+        assert_eq!(len(&e), 0);
     }
 
     #[test]
@@ -661,7 +729,7 @@ mod tests {
     #[test]
     fn set_units_keeps_the_estimate() {
         use fondkoll_core::NavPoint;
-        use fondkoll_data::{IntradayPoint, ResidualPart};
+        use fondkoll_data::ResidualPart;
 
         let dir = tempfile::tempdir().unwrap();
         let toml = format!(

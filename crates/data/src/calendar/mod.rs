@@ -6,9 +6,11 @@
 //! can replace or add markets.
 //!
 //! Holidays are rules (see [`rules`]), so most markets work for any year.
-//! Markets on lunar or Islamic calendars use explicit dates; for those,
-//! [`TomlCalendar::holidays_known`] tells whether the year is covered and
-//! callers should rely on data freshness when it is not.
+//! Markets on lunar or Islamic calendars use explicit dates up to their
+//! `holidays_through` year ([`TomlCalendar::holidays_known`]). A year past
+//! that has no holidays, so they count as trading days: a test fails once
+//! the bundled dates no longer reach the current year, as a reminder to add
+//! the next year's.
 
 pub mod rules;
 
@@ -278,11 +280,6 @@ impl TomlCalendar {
             .entry(key)
             .or_insert_with(|| Arc::new(m.holiday_set(year)))
             .clone()
-    }
-
-    pub fn is_holiday(&self, mic: &str, date: NaiveDate) -> Option<bool> {
-        let m = self.market(mic)?;
-        Some(self.holidays(m, date.year()).contains(&date))
     }
 
     pub fn is_trading_day(&self, mic: &str, date: NaiveDate) -> bool {

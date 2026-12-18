@@ -1,8 +1,5 @@
-//! Official NAV sources and the fallback chain over them.
-//!
-//! Chain entries are source ids, optionally with a parameter after a colon
-//! (`"yahoo:0P0000XXXX.ST"`). The parameter is passed to the source as its
-//! `source_keys` entry, the same as `source_keys = { yahoo = "..." }`.
+//! Official NAV sources and the fallback chain over them (entries as in
+//! [`crate::chain`]).
 
 pub mod avanza;
 pub mod manual;
@@ -17,7 +14,7 @@ pub use avanza::AvanzaNavSource;
 pub use manual::ManualNavSource;
 pub use yahoo::YahooNavSource;
 
-use crate::chain::{Attempt, AttemptOutcome};
+use crate::chain::{Attempt, try_in_order};
 use crate::traits::NavSource;
 use crate::types::FundQuery;
 
@@ -40,15 +37,6 @@ impl std::fmt::Debug for NavChain {
     }
 }
 
-/// Split `"id:param"` into the id and optional parameter.
-pub fn split_entry(entry: &str) -> (&str, Option<&str>) {
-    match entry.split_once(':') {
-        Some((id, p)) if !p.trim().is_empty() => (id.trim(), Some(p.trim())),
-        Some((id, _)) => (id.trim(), None),
-        None => (entry.trim(), None),
-    }
-}
-
 impl NavChain {
     pub fn new() -> Self {
         Self::default()
@@ -66,53 +54,29 @@ impl NavChain {
     /// Ask each source in `order` for NAVs since `since`; the first non-empty
     /// answer wins. Errors are recorded and the next source is tried.
     pub async fn fetch(&self, fund: &FundQuery, order: &[String], since: NaiveDate) -> NavChainResult {
-        let mut result = NavChainResult::default();
-        for entry in order {
-            let (id, param) = split_entry(entry);
-            let Some(source) = self.sources.iter().find(|s| s.id() == id) else {
-                result.attempts.push(Attempt {
-                    source_id: id.to_owned(),
-                    outcome: AttemptOutcome::UnknownSource,
-                });
-                continue;
-            };
-            let mut query = fund.clone();
-            if let Some(p) = param {
-                query.source_keys.insert(id.to_owned(), p.to_owned());
-            }
-            let outcome = match source.navs(&query, since).await {
-                Ok(navs) if !navs.is_empty() => {
-                    let last = navs.iter().map(|n| n.date).max().unwrap_or(since);
-                    result.attempts.push(Attempt {
-                        source_id: id.to_owned(),
-                        outcome: AttemptOutcome::Found {
-                            as_of: last,
-                            holdings: navs.len(),
-                            disclosed_weight: 1.0,
-                        },
-                    });
-                    result.navs = navs;
-                    result.source_id = Some(id.to_owned());
-                    return result;
-                }
-                Ok(_) => AttemptOutcome::NotCovered,
-                Err(e) => {
-                    tracing::warn!(source = id, error = %e, "NAV source failed");
-                    AttemptOutcome::Failed(e.to_string())
-                }
-            };
-            result.attempts.push(Attempt {
-                source_id: id.to_owned(),
-                outcome,
-            });
+        let (found, attempts) = try_in_order(
+            &self.sources,
+            |s| s.id(),
+            fund,
+            order,
+            "NAV",
+            async |s, q| Ok(Some(s.navs(q, since).await?).filter(|navs| !navs.is_empty())),
+            |navs| (navs.iter().map(|n| n.date).max().unwrap_or(since), navs.len()),
+        )
+        .await;
+        let (source_id, navs) = found.unzip();
+        NavChainResult {
+            navs: navs.unwrap_or_default(),
+            source_id,
+            attempts,
         }
-        result
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chain::AttemptOutcome;
     use crate::error::{DataError, Result};
     use async_trait::async_trait;
     use fondkoll_core::Currency;
@@ -142,13 +106,6 @@ mod tests {
                 Err(e) => Err(DataError::Task(e.to_string())),
             }
         }
-    }
-
-    #[test]
-    fn entries_split() {
-        assert_eq!(split_entry("yahoo:0P0000.ST"), ("yahoo", Some("0P0000.ST")));
-        assert_eq!(split_entry("avanza"), ("avanza", None));
-        assert_eq!(split_entry("yahoo:"), ("yahoo", None));
     }
 
     #[tokio::test]

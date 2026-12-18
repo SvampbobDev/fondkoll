@@ -1,7 +1,7 @@
 //! A heuristic 0–1 confidence score for an estimate.
 //!
-//! The weights here are starting values; stage 6 calibrates them against the
-//! realised estimation errors.
+//! The weights here are fixed. The tracking error the engine measures against
+//! published NAVs (`engine/src/accuracy.rs`) scales the score per fund.
 
 use serde::{Deserialize, Serialize};
 

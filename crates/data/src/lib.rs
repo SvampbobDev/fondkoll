@@ -24,7 +24,7 @@ mod xml;
 pub mod yahoo;
 
 pub use calendar::TomlCalendar;
-pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain};
+pub use chain::{Attempt, AttemptOutcome, ChainResult, HoldingsChain, describe as describe_attempts};
 pub use config::{AlertConfig, Config, CountryProxies, Credentials, FundConfig, Language, Secret, UpdateConfig};
 pub use config_doc::{
     ConfigDocument, CredentialEntry, CredentialKey, FundEntry, MovedConfig, move_legacy_config, parse_units,

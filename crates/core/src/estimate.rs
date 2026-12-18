@@ -258,17 +258,6 @@ impl Estimate {
         out
     }
 
-    /// Weight and contribution per issuer country (`None` = unknown).
-    pub fn by_country(&self) -> BTreeMap<Option<CountryCode>, Bucket> {
-        let mut out: BTreeMap<Option<CountryCode>, Bucket> = BTreeMap::new();
-        for c in &self.contributions {
-            let b = out.entry(c.country).or_default();
-            b.weight += c.weight;
-            b.contribution += c.contribution;
-        }
-        out
-    }
-
     /// The `n` holdings with the largest absolute contribution, largest first.
     pub fn top_contributors(&self, n: usize) -> Vec<&Contribution> {
         let mut v: Vec<&Contribution> = self.contributions.iter().collect();
@@ -548,8 +537,6 @@ mod tests {
         let st = e.by_status();
         assert_relative_eq!(st[&SignalStatus::Proxy].weight, 0.5, epsilon = EPS);
         assert_relative_eq!(st[&SignalStatus::Live].weight, 0.5, epsilon = EPS);
-        let ct = e.by_country();
-        assert_relative_eq!(ct[&Some("SE".parse().unwrap())].weight, 0.5, epsilon = EPS);
         let top = e.top_contributors(2);
         assert_eq!(top[0].index, 0); // 0.5·(1.012·1.02 − 1) ≈ +1.61 %
         assert_eq!(top[1].index, 1); // 0.3·−5 % = −1.5 %

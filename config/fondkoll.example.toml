@@ -20,7 +20,7 @@ base_currency = "SEK"
 # Folder with manual holdings files named <ISIN>.toml. Default: <data_dir>/holdings.
 # holdings_dir = "D:/Data/fondkoll/holdings"
 
-# Folder with manual NAV files named <ISIN>.csv (date,nav[,currency]).
+# Folder with manual NAV files named <ISIN>.csv (date,nav[,currency], or date;nav[;currency] with a decimal comma).
 # Default: <data_dir>/navs.
 # navs_dir = "D:/Data/fondkoll/navs"
 

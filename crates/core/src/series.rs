@@ -94,17 +94,6 @@ impl Period {
             Period::Years(y) => end.checked_sub_months(Months::new(12 * y)),
         }
     }
-
-    pub fn label(self) -> String {
-        match self {
-            Period::Day => "1D".into(),
-            Period::Week => "1W".into(),
-            Period::Months(m) => format!("{m}M"),
-            Period::YearToDate => "YTD".into(),
-            Period::Years(y) => format!("{y}Y"),
-            Period::Max => "Max".into(),
-        }
-    }
 }
 
 /// Return over a trailing period.

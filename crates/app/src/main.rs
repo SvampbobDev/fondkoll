@@ -1,8 +1,12 @@
 //! Fondkoll desktop app.
 //!
 //! Usage:
-//!   fondkoll [--config <path>]          open the window
-//!   fondkoll --once [--config <path>]   print one estimate per fund and exit
+//!
+//! ```text
+//! fondkoll [--config <path>]                     open the window
+//! fondkoll --once [--config <path>]              print one estimate per fund and exit
+//! fondkoll --export <folder> [--config <path>]   write the stored history as CSV and exit
+//! ```
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
