@@ -30,10 +30,9 @@ its own.
 
 ## 2. Last: review the whole codebase
 
-* **Whole-codebase review and clean-up — M.** Once every item above is done, review all crates with the superpowers
-  code-review skill (`superpowers:requesting-code-review`), not just one branch's diff. Write a detailed list of
-  improvements and optimizations (correctness, speed, simpler code, tests, docs), and remove what is no longer
-  needed: dead code, unused dependencies, settings and texts nothing reads, stale docs.
+* **Whole-codebase review and clean-up — done** (findings: `docs/REVIEW.md`). Every crate and the docs were
+  reviewed. All findings are fixed, among them proxy moves for markets closed until the next valuation, 2027 holidays
+  for lunar-calendar markets, and the dead code, unused dependency and stale docs.
 
 ## Done
 

@@ -25,8 +25,8 @@ per-frame and per-publish costs, and some dead code and stale comments.
 
 ## Status
 
-Fixed on the review branch: I1, I2 and M1–M10, each with a test except M6 (a timeout) and M7 (a CI check, run by
-hand). The Clean-up findings C1–C5 are still open.
+Every finding is fixed on the review branch, each behaviour change with a test except M6 (a timeout) and M7 (a CI
+check, run by hand; it caught v0.8.0, so the version is 0.8.0 since `d4be6e4`).
 
 | Commit    | Findings  |
 |-----------|-----------|
@@ -37,6 +37,9 @@ hand). The Clean-up findings C1–C5 are still open.
 | `4d7994e` | M5, M6, M7 |
 | `bf052f6` | M8        |
 | `442ec25` | M9        |
+| `2769e3e` | C1, C2    |
+| `81252ac` | C3        |
+| `b23f518` | C4, C5 (the `valuation.rs` date and the `calendar` doc were already fixed with M10 and I2) |
 
 ## Critical
 
