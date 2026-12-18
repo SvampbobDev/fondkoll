@@ -17,7 +17,6 @@ fondkoll-core.workspace = true
 fondkoll-data.workspace = true
 fondkoll-engine.workspace = true
 chrono.workspace = true
-chrono-tz.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true
 dirs.workspace = true

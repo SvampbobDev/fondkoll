@@ -1413,7 +1413,6 @@ name = "fondkoll"
 version = "0.8.0"
 dependencies = [
  "chrono",
- "chrono-tz",
  "dirs",
  "eframe",
  "egui_plot",

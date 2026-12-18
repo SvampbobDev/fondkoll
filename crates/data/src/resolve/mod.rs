@@ -131,11 +131,6 @@ impl CompositeResolver {
         self
     }
 
-    pub fn with_policy(mut self, policy: CachePolicy) -> Self {
-        self.policy = policy;
-        self
-    }
-
     fn fresh(&self, entry: &CachedResolution, now: DateTime<Utc>) -> bool {
         let ttl = if entry.resolution.is_some() {
             self.policy.found_ttl

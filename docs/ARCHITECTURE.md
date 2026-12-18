@@ -26,7 +26,7 @@ FondkollApp::ui ── reads ── watch<Arc<Snapshot>> ◀── publish ─�
 ```
 
 * `engine/src/lib.rs`: `start()` spawns the thread and `run()`. `EngineHandle` gives the UI `snapshot()`,
-  `refresh()`, `reload(cfg, note)`, `config()` and `shutdown()`.
+  `refresh()`, `reload(cfg, note)` and `config()`; dropping it stops the engine.
 * `run()` loops `Engine::step`, then sleeps until `Engine::next_run`: at once while there is more work (symbol
   resolution), `refresh_seconds` while a relevant market is open, otherwise until the next market open or valuation
   instant (at most `MAX_IDLE`). A config change cancels the step in progress and builds a new engine, unless it

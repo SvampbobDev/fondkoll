@@ -322,11 +322,6 @@ impl CountryProxies {
     pub fn for_country(&self, c: Option<CountryCode>) -> &[Symbol] {
         c.and_then(|c| self.by_country.get(&c)).unwrap_or(&self.default)
     }
-
-    /// Every symbol in the table.
-    pub fn all_symbols(&self) -> impl Iterator<Item = &Symbol> {
-        self.by_country.values().flatten().chain(&self.default)
-    }
 }
 
 fn default_base() -> Currency {

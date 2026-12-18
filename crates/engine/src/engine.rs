@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, NaiveDate, TimeDelta, Timelike, Utc};
 use fondkoll_core::{
     Candidate, Currency, FundSpec, FxFixing, FxSnapshot, HoldingsSnapshot, Isin, LinearModel, NavPoint,
-    RegressionOptions, SecurityId, SignalStatus, Symbol, ValuationFit,
+    RegressionOptions, SecurityId, Symbol, ValuationFit,
 };
 use fondkoll_data::exchanges::by_yahoo_symbol;
 use fondkoll_data::holdings::{
@@ -588,13 +588,9 @@ pub fn status_summary(view: &EstimateView) -> String {
     view.by_status
         .iter()
         .filter(|(_, b)| b.weight.abs() > 1e-9)
-        .map(|(s, b)| format!("{} {:.1}%", status_label(*s), b.weight * 100.0))
+        .map(|(s, b)| format!("{} {:.1}%", s.label(), b.weight * 100.0))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-pub fn status_label(s: SignalStatus) -> &'static str {
-    s.label()
 }
 
 #[cfg(test)]

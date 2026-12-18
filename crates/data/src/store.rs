@@ -367,14 +367,6 @@ impl Store {
         Ok(t.and_then(|t| DateTime::from_timestamp(t, 0)))
     }
 
-    /// Delete bars of `interval` older than `before`; returns the count.
-    pub fn prune_bars(&self, interval: Interval, before: DateTime<Utc>) -> Result<usize> {
-        Ok(self.conn().execute(
-            "DELETE FROM bars WHERE interval = ?1 AND ts < ?2",
-            params![interval.as_str(), ts(before)],
-        )?)
-    }
-
     // ------------------------------------------------------------ holdings
 
     /// Store a snapshot. A snapshot with the same fund, source and date
@@ -901,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn bars_roundtrip_and_prune() {
+    fn bars_roundtrip() {
         let s = Store::open_in_memory().unwrap();
         let sym = Symbol::new("VOD.L");
         let h = PriceHistory {
@@ -934,22 +926,6 @@ mod tests {
         assert!(s.bars(&sym, Interval::M5, range).unwrap().bars.is_empty());
         assert_eq!(s.last_bar_time(&sym, Interval::M1).unwrap(), Some(t(240)));
         assert_eq!(s.last_bar_time(&sym, Interval::D1).unwrap(), None);
-
-        assert_eq!(s.prune_bars(Interval::M1, t(120)).unwrap(), 2);
-        assert_eq!(
-            s.bars(
-                &sym,
-                Interval::M1,
-                TimeRange {
-                    start: t(0),
-                    end: t(1000)
-                }
-            )
-            .unwrap()
-            .bars
-            .len(),
-            3
-        );
     }
 
     #[test]

@@ -282,11 +282,6 @@ impl TomlCalendar {
             .clone()
     }
 
-    pub fn is_holiday(&self, mic: &str, date: NaiveDate) -> Option<bool> {
-        let m = self.market(mic)?;
-        Some(self.holidays(m, date.year()).contains(&date))
-    }
-
     pub fn is_trading_day(&self, mic: &str, date: NaiveDate) -> bool {
         self.market(mic)
             .is_some_and(|m| !m.is_weekend(date) && !self.holidays(m, date.year()).contains(&date))
