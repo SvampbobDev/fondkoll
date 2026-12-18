@@ -22,16 +22,17 @@ its own.
   zooms with Ctrl + scroll or pinch and moves when dragged, within its data, with round time, date and percent
   labels, a hover popup and the legend under the chart. Today's line starts after the valuation point instead of at
   yesterday's final estimate, and the How accurate chart has its percent labels back.
+* **Fresher weights — done** (design: `docs/superpowers/specs/2026-12-18-fresher-weights-design.md`). Measured
+  first: replaying five Swedish funds over 63 days, re-weighting the FI filing's largest holdings to Avanza's list
+  a month newer cut the tracking error from 0.26–0.94% to 0.24–0.91% (Technology 0.49 → 0.33, SEB Teknologi 0.42 →
+  0.31) and brought the fitted scale to about 1.0. On by default; Settings → Data sources and, per fund, Edit fund →
+  Advanced turn it off. A fund switching between the two has its past days replayed.
 
 ## 2. Measure before building
 
 The estimates already track the NAVs closely on equity funds (a tracking error of about 0.3–0.5% on the test funds).
 These items are only worth building if a measurement shows they help.
 
-* **Fresher weights — S to measure, M to build.** FI and N-PORT holdings are 2–3 months old; Avanza's top holdings
-  are often a month newer. The `scale` tuning already corrects most of the drift, and mixing two holdings lists of
-  different dates has its own risks. First replay a few funds with the largest positions re-weighted from Avanza;
-  build it only if the tracking error clearly drops.
 * **Bond holdings — S to measure, M to build.** Map bonds to duration/currency-matched bond ETFs instead of leaving
   them untracked; mixed funds with bonds are common among Swedish savers. Filings rarely carry the duration this
   needs. First check how much untracked bond weight a few common mixed funds have.
