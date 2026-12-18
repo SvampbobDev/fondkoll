@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fondkoll: today's fund move, before the official price is out</title>
   <meta name="description" content="A free Windows app that estimates how much your mutual funds have moved today, from their holdings, live prices and exchange rates.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://fondkoll.byeric.me/">
+  <meta property="og:title" content="Fondkoll: today's fund move, before the official price is out">
+  <meta property="og:description" content="A free Windows app that estimates how much your mutual funds have moved today, from their holdings, live prices and exchange rates.">
+  <meta property="og:image" content="https://fondkoll.byeric.me/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The Fondkoll window with three funds' estimates for today and one fund's chart.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="stylesheet" href="style.css">
@@ -28,19 +37,25 @@
       </p>
       <p class="get">
         <a class="button" href="https://github.com/SvampbobDev/fondkoll/releases/latest/download/fondkoll-setup-windows-x86_64.exe">Download for Windows</a>
-        <span class="small">Free and open source. 64-bit Windows 10 or 11. Installs without administrator rights.</span>
+        <span class="small">Free and open source, in English or Swedish. For your PC: 64-bit Windows 10 or 11.
+          Installs without administrator rights.</span>
       </p>
 
       <figure class="day" aria-labelledby="day-caption">
-        <svg class="chart" viewBox="0 0 1000 230" role="img"
+        <!-- Stretched to a taller box on narrow screens (preserveAspectRatio="none"); strokes and the dots, which
+             are round-capped zero-length lines, keep their shape there. -->
+        <svg class="chart" viewBox="0 0 1000 230" preserveAspectRatio="none" role="img"
              aria-label="Example: an estimate that rises through the day to +1.42%, and a published official price of +1.38%">
           <line class="zero" x1="0" y1="190" x2="1000" y2="190"/>
           <line class="wait" x1="500" y1="55" x2="750" y2="58"/>
           <polyline class="estimate" pathLength="1" points="
             0,190 23,190 47,182 70,176 94,186 117,170 141,160 164,166 188,148 211,140 234,152 258,130
             281,124 305,118 328,128 352,104 375,96 398,108 422,88 445,80 469,70 488,62 500,55"/>
-          <circle class="final" cx="500" cy="55" r="7"/>
-          <circle class="published" cx="750" cy="58" r="7"/>
+          <line class="dot final" x1="500" y1="55" x2="500" y2="55"/>
+          <g class="published">
+            <line class="dot ring" x1="750" y1="58" x2="750" y2="58"/>
+            <line class="dot hole" x1="750" y1="58" x2="750" y2="58"/>
+          </g>
         </svg>
         <ol class="moments">
           <li>
@@ -66,8 +81,11 @@
 
     <section class="see">
       <h2>What you see</h2>
-      <a href="screenshot.png"><img class="shot" src="screenshot.png" width="1202" height="852"
-           alt="The Fondkoll window: three funds with their estimates down the left under today's gain in kronor for the funds you own, and beside them the detail of one fund with how much you own of it, today's chart and the holdings that moved it most."></a>
+      <figure class="window">
+        <img class="shot" src="screenshot.png" width="1202" height="852"
+             alt="The Fondkoll window: three funds with their estimates down the left under today's gain for the funds you own, and beside them one fund in detail: its estimate and how sure it is, how much you own of it, today's chart and the holdings that moved it most.">
+        <figcaption class="small"><a href="screenshot.png">Open the screenshot full size</a></figcaption>
+      </figure>
       <dl class="terms">
         <div>
           <dt>Estimate</dt>
@@ -75,7 +93,7 @@
         </div>
         <div>
           <dt>What you own</dt>
-          <dd>Enter how many units you own, or what they are worth, and see today's gain or loss in kronor for each fund
+          <dd>Enter how many units you own, or what they are worth, and see today's gain or loss in your own currency for each fund
             and for all of them together.</dd>
         </div>
         <div>
@@ -116,7 +134,9 @@
         index funds in the past.
       </p>
       <p>
-        Everything runs on your own computer. There is no account, and your funds and history stay in a local file.
+        Everything runs on your own computer. There is no account, and your funds, what you own of them and their
+        history stay in a local file. To fetch prices, Fondkoll asks the sources above about your funds and their
+        holdings, never about you or how much you own.
       </p>
     </section>
 
@@ -128,7 +148,11 @@
           and run it. It installs Fondkoll for your user only, without administrator rights, and adds it to the Start
           menu. The installer is not signed, so Windows may warn about it: choose <em>More info</em>, then <em>Run anyway</em>.
         </li>
-        <li>Click <em>Add fund</em>, search for a fund by name or ISIN, and click <em>Save and apply</em>.</li>
+        <li>
+          The window asks <em>Which fund do you own?</em> (later, click <em>Add fund</em> at the top). Search by name or
+          ISIN and pick your fund: it is added and saved at once. The window is in English or Swedish; switch in
+          <em>Settings</em>, <em>General</em>, <em>Language</em>.
+        </li>
         <li>
           The first estimate appears within a few minutes, once the holdings have been matched to market prices.
           From then on it updates every minute while the markets are open.

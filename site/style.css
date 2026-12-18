@@ -6,7 +6,7 @@
   --ink: #15212e;
   --muted: #566474;
   --rule: #c8d1da;
-  --up: #17804a;
+  --up: #136f40;
   --blue: #1d4f91;
   --blue-dark: #153b6d;
   --face: Bahnschrift, "DIN Alternate", "DIN Next", Barlow, "Segoe UI", system-ui, sans-serif;
@@ -176,9 +176,18 @@ p {
   overflow: visible;
 }
 
+.chart line,
+.chart polyline {
+  vector-effect: non-scaling-stroke;
+}
+
 .chart .zero {
   stroke: var(--rule);
   stroke-width: 2;
+}
+
+.chart .dot {
+  stroke-linecap: round;
 }
 
 .chart .estimate {
@@ -201,17 +210,25 @@ p {
 }
 
 .chart .final {
-  fill: var(--up);
+  stroke: var(--up);
+  stroke-width: 14;
   opacity: 0;
   animation: show 0.3s ease-out 1.9s forwards;
 }
 
 .chart .published {
-  fill: var(--paper);
-  stroke: var(--ink);
-  stroke-width: 3;
   opacity: 0;
   animation: show 0.3s ease-out 2.5s forwards;
+}
+
+.chart .ring {
+  stroke: var(--ink);
+  stroke-width: 17;
+}
+
+.chart .hole {
+  stroke: var(--paper);
+  stroke-width: 11;
 }
 
 @keyframes draw {
@@ -281,6 +298,14 @@ p {
 }
 
 /* What you see */
+
+.window {
+  margin: 0;
+}
+
+.window figcaption {
+  margin-top: 10px;
+}
 
 .shot {
   display: block;
@@ -367,6 +392,11 @@ p {
 
   main > section {
     padding: 40px 0;
+  }
+
+  /* Taller than the 1000×230 box would make it, so the day's rise is visible on a phone. */
+  .chart {
+    height: 170px;
   }
 
   .moments {

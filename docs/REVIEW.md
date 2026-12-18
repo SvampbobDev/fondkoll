@@ -308,6 +308,16 @@ Checked and fine:
   * body, muted and link text contrast are 5.4:1 to 8.1:1.
 * **Narrow screens:** at 375 px nothing overflows, the timeline turns into a column and the terms stack.
 
+## Status
+
+All of W1–W10 are fixed on `claude/readme-site-review`:
+
+* **W1:** the new screenshot is v0.8.0 with the demo config, made-up units and the same 1202×852 size.
+* **W7:** `og.png` is a 1200×630 crop of it.
+* **W8:** the chart stretches to 170 px on phones; strokes don't scale and the dots are round-capped lines, so the
+  shapes hold.
+* **W10:** the screenshot is no longer a link. A caption link opens it full size, and `404.html` links home.
+
 ## Summary
 
 Two findings mislead a new user. The screenshot shows a window from v0.2.0 with the old Today chart. The site's
