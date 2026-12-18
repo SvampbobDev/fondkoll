@@ -114,7 +114,9 @@ market's last close before that time); parsing and instant maths are in `core/sr
 `data/src/calendar/`.
 
 1. **Signals** (`engine/src/model.rs` + `engine/src/pricing.rs`). Each holding gets the best signal: own listing
-   traded since `R` (`Live`) → ADR/GDR (`AltListing`, from `config/alt_listings.toml`) → country proxy while its
+   traded since `R` (`Live`) → `Closed` if its market stays shut until the next valuation instant (a holiday: the NAV
+   keeps its last close, and the residual's country model uses FX only for such a country) → ADR/GDR (`AltListing`,
+   from `config/alt_listings.toml`) → country proxy while its
    market is closed (`Proxy`, from `config/proxies.toml`) → `Closed` (flat, and known to be: the market's
    calendar shows no session since `R`) → `Stale` (flat, though the market has traded) → `Untracked` (no listing).
 2. **Sum** (`core/src/estimate.rs`, `Estimate::compute`). Contribution = `w · ((1+r)(1+fx) − 1)`; hedged share

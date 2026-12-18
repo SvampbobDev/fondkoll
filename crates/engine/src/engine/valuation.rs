@@ -140,7 +140,7 @@ impl Engine {
                             return None;
                         }
                         let s = ReplayStart::new(&bars, prev, &currencies, &wanted, c.fx_fixing)?;
-                        s.context(self, f)
+                        s.context(self, f, at)
                             .estimate(&HistoricalPrices::new(&bars, at, &currencies), at)
                             .ok()
                             .flatten()

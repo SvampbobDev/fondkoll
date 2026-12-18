@@ -3,18 +3,22 @@
 //! Each holding gets the best signal available, in this order:
 //!
 //! 1. its own listing, once it has traded since the reference `R` (live);
-//! 2. an alternative listing (ADR/GDR) that has traded since `R`;
-//! 3. while its own market has not traded since `R`: the country proxy that
+//! 2. closed, if its market stays closed from `R` until the next valuation
+//!    instant (a holiday): the NAV keeps it at its last close, so neither an
+//!    ADR nor a proxy trading meanwhile moves it;
+//! 3. an alternative listing (ADR/GDR) that has traded since `R`;
+//! 4. while its own market has not traded since `R`: the country proxy that
 //!    traded most recently since `R`, with beta 1;
-//! 4. otherwise, if its market has not opened since `R`, closed: unchanged,
+//! 5. otherwise, if its market has not opened since `R`, closed: unchanged,
 //!    and known to be (covered);
-//! 5. otherwise the holding stays stale (unchanged, not covered) or, without
+//! 6. otherwise the holding stays stale (unchanged, not covered) or, without
 //!    any listing, untracked.
 //!
 //! Untracked holdings and the undisclosed remainder form the residual. It is
 //! modelled by the whole-fund regression on proxies when that fits well,
-//! otherwise by the country proxies weighted by the residual's country mix.
-//! Funds without holdings use the regression alone.
+//! otherwise by the country proxies weighted by the residual's country mix
+//! (FX only for a country whose exchanges stay closed until the next
+//! valuation instant). Funds without holdings use the regression alone.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,6 +28,7 @@ use fondkoll_core::{
     AssetClass, Bucket, Confidence, ConfidenceInputs, CountryCode, Currency, Estimate, EstimateInput, FxSnapshot,
     Holding, PriceSignal, ResidualSignal, SignalStatus, Symbol,
 };
+use fondkoll_data::exchanges::EXCHANGES;
 use fondkoll_data::{CountryProxies, IntradayPoint, MarketCalendar, ResidualPart};
 
 use crate::fund::FundState;
@@ -41,6 +46,8 @@ pub struct ModelContext<'a> {
     pub reference: &'a ReferenceData,
     /// The valuation instant returns are measured from.
     pub r: DateTime<Utc>,
+    /// The valuation instant after `r`: the NAV being estimated.
+    pub next: Option<DateTime<Utc>>,
     pub base_currency: Currency,
     pub proxies: &'a CountryProxies,
     /// Trading hours, to tell a closed market from a missing price.
@@ -118,16 +125,44 @@ impl ModelContext<'_> {
         !self.calendar.is_open(mic, self.r) && self.calendar.next_open(mic, self.r).is_some_and(|open| open > at)
     }
 
+    /// Whether market `mic` is closed at `R` and does not open before the
+    /// next valuation instant, as on a holiday: the NAV being estimated
+    /// keeps a listing there at its last close, whatever proxies do. False
+    /// for markets without a calendar.
+    fn closed_until_next(&self, mic: &str) -> bool {
+        let Some(next) = self.next else {
+            return false;
+        };
+        !self.calendar.is_open(mic, self.r) && self.calendar.next_open(mic, self.r).is_some_and(|open| open >= next)
+    }
+
+    /// The currency of `country`'s exchanges when all of them stay closed
+    /// until the next valuation instant ([`Self::closed_until_next`]).
+    fn country_closed_until_next(&self, country: Option<CountryCode>) -> Option<Currency> {
+        let country = country?;
+        let mut exchanges = EXCHANGES.iter().filter(|e| e.country() == country).peekable();
+        let currency = exchanges.peek()?.currency();
+        exchanges.all(|e| self.closed_until_next(e.mic)).then_some(currency)
+    }
+
     /// The signal for holding `i` at `at`, or why there is none.
     fn choose(&self, prices: &dyn PriceView, i: usize, h: &Holding, at: DateTime<Utc>) -> Result<Chosen, NoSignal> {
         let f = self.fund;
         let own = f.listings[i]
             .as_ref()
             .map(|l| (l.symbol.clone(), self.observe(prices, &l.symbol, l.currency)));
-        if let Some((s, Ok(sig))) = &own
-            && sig.status == SignalStatus::Live
-        {
-            return Ok((*sig, s.clone()));
+        if let Some((s, Ok(sig))) = &own {
+            if sig.status == SignalStatus::Live {
+                return Ok((*sig, s.clone()));
+            }
+            // Neither an ADR nor a proxy moves what the NAV will use.
+            if f.listings[i]
+                .as_ref()
+                .and_then(|l| l.mic.as_deref())
+                .is_some_and(|mic| self.closed_until_next(mic))
+            {
+                return Ok((PriceSignal::closed(sig.currency), s.clone()));
+            }
         }
         if let Some(alt) = &f.alts[i]
             && let Ok(sig) = self.observe(prices, alt, None)
@@ -237,6 +272,12 @@ impl ModelContext<'_> {
         let mut covered = 0.0;
         for (c, w) in mix {
             if w <= 0.0 {
+                continue;
+            }
+            // A market closed until the next valuation moves with FX only.
+            if let Some(ccy) = self.country_closed_until_next(c) {
+                sum += w * self.fx_to_nav(prices, ccy);
+                covered += w;
                 continue;
             }
             if let Some((_, s)) = self.best_proxy(prices, c, false)
@@ -491,6 +532,9 @@ mod tests {
         reference: ReferenceData,
         quotes: HashMap<Symbol, (Quote, DateTime<Utc>)>,
         fx: FxSnapshot,
+        /// The reference valuation instant and the next one.
+        r: DateTime<Utc>,
+        next: DateTime<Utc>,
     }
 
     impl Fixture {
@@ -558,6 +602,9 @@ mod tests {
                 reference,
                 quotes: HashMap::new(),
                 fx,
+                r: t(R),
+                // Monday 14 Dec, 16:00 Stockholm.
+                next: t("2026-12-14T15:00:00Z"),
             }
         }
 
@@ -582,7 +629,8 @@ mod tests {
                 fx_fix: None,
                 fund: &self.fund,
                 reference: &self.reference,
-                r: t(R),
+                r: self.r,
+                next: Some(self.next),
                 base_currency: Currency::SEK,
                 proxies: &proxies,
                 calendar: &calendar,
@@ -623,7 +671,8 @@ mod tests {
             }),
             fund: &fx.fund,
             reference: &fx.reference,
-            r: t(R),
+            r: fx.r,
+            next: Some(fx.next),
             base_currency: Currency::SEK,
             proxies: &proxies,
             calendar: &calendar,
@@ -728,6 +777,25 @@ mod tests {
         let e = fx.estimate_at("2026-12-11T20:00:00Z");
         assert_relative_eq!(status_of(&e, SignalStatus::Proxy), 0.3);
         assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.0);
+    }
+
+    #[test]
+    fn market_closed_until_the_next_valuation_takes_no_proxy_move() {
+        // Tokyo is closed 31 Dec - 2 Jan; Stockholm values on Tuesday 30 Dec
+        // and Friday 2 Jan. Friday's NAV keeps the Japanese shares at their
+        // 30 Dec close, so NIY=F trading on 2 Jan is not part of it.
+        let mut fx = with_markets();
+        fx.r = t("2025-12-30T15:00:00Z");
+        fx.next = t("2026-01-02T15:00:00Z");
+        fx.quote("7203.T", 2000.0, Currency::JPY, "2025-12-30T06:00:00Z");
+        fx.quote("NIY=F", 50_500.0, Currency::JPY, "2026-01-02T13:58:00Z"); // +1%
+        let e = fx.estimate_at("2026-01-02T14:00:00Z");
+        assert_relative_eq!(status_of(&e, SignalStatus::Proxy), 0.0);
+        assert_relative_eq!(status_of(&e, SignalStatus::Closed), 0.3);
+        // The unlisted Japanese share and the Japanese part of the
+        // undisclosed weight move with FX only (flat here), not with NIY=F.
+        let r = e.residual.as_ref().unwrap();
+        assert_relative_eq!(r.raw_return, 0.0, epsilon = 1e-12);
     }
 
     #[test]
