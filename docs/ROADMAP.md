@@ -28,16 +28,7 @@ its own.
   0.31) and brought the fitted scale to about 1.0. On by default; Settings → Data sources and, per fund, Edit fund →
   Advanced turn it off. A fund switching between the two has its past days replayed.
 
-## 2. Measure before building
-
-The estimates already track the NAVs closely on equity funds (a tracking error of about 0.3–0.5% on the test funds).
-These items are only worth building if a measurement shows they help.
-
-* **Bond holdings — S to measure, M to build.** Map bonds to duration/currency-matched bond ETFs instead of leaving
-  them untracked; mixed funds with bonds are common among Swedish savers. Filings rarely carry the duration this
-  needs. First check how much untracked bond weight a few common mixed funds have.
-
-## 3. Last: review the whole codebase
+## 2. Last: review the whole codebase
 
 * **Whole-codebase review and clean-up — M.** Once every item above is done, review all crates with the superpowers
   code-review skill (`superpowers:requesting-code-review`), not just one branch's diff. Write a detailed list of
