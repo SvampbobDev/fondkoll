@@ -51,6 +51,8 @@ amount. The same field is in **Settings → Funds** when you edit a fund.
 While you type, the box shows what the number stands for: *= 22 315 kr* for units, or how many units an amount in kr
 buys. Compare it with your bank before you save. Banks such as Avanza write units with three decimals after a comma:
 *13,657 andelar* is just under fourteen units, so type it with the comma. Fondkoll shows units the same way.
+One comma or point is always a decimal sign. Spaces between thousands are fine, and so are thousands marks that
+cannot be decimals: `1,234.5`, `1.234,5` and `1,234,567` are read as you mean them.
 
 The header then reads *You own 12,4 units · 15 760 kr · +233 kr today*: the units, what they are worth now (the
 last official price moved by today's estimate) and today's gain or loss. Each fund's row in the list shows the gain

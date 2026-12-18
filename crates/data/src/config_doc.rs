@@ -132,23 +132,70 @@ pub struct FundEntry {
     pub fresher_weights: Option<bool>,
 }
 
-/// A number of units as typed: either decimal separator, spaces (also
-/// no-break spaces) between thousands. Empty or zero means none.
+/// A number of units as typed. Spaces (also no-break spaces) are ignored.
+/// One comma or point is the decimal sign (`13,657` and `13.657` are both
+/// 13.657, as banks write units). With both marks, the last one is the
+/// decimal sign and the other separates thousands (`1,234.5`, `1.234,5`); the
+/// same mark more than once separates thousands (`1,234,567`). Empty or zero
+/// means none.
 pub fn parse_units(s: &str) -> std::result::Result<Option<f64>, String> {
+    let not_a_number = || format!("'{}' is not a number", s.trim());
     let cleaned: String = s
         .trim()
         .chars()
         .filter(|c| !matches!(c, ' ' | '\u{a0}' | '\u{202f}'))
-        .map(|c| if c == ',' { '.' } else { c })
         .collect();
     if cleaned.is_empty() {
         return Ok(None);
     }
-    let n: f64 = cleaned.parse().map_err(|_| format!("'{}' is not a number", s.trim()))?;
+    let n: f64 = plain_number(&cleaned)
+        .ok_or_else(not_a_number)?
+        .parse()
+        .map_err(|_| not_a_number())?;
     if !n.is_finite() || n < 0.0 {
         return Err(format!("'{}' is not a positive number", s.trim()));
     }
     Ok((n > 0.0).then_some(n))
+}
+
+/// `s` with its thousands marks removed and a point as the decimal sign, or
+/// `None` when its marks cannot be read (see [`parse_units`]).
+fn plain_number(s: &str) -> Option<String> {
+    let marks = |m: char| s.matches(m).count();
+    let (commas, points) = (marks(','), marks('.'));
+    let last = s.rfind([',', '.']).map(|i| s[i..].chars().next().unwrap_or('.'));
+    let (decimal, thousands) = match (commas, points) {
+        (0, 0) => (None, None),
+        (1, 0) => (Some(','), None),
+        (0, 1) => (Some('.'), None),
+        (_, 0) => (None, Some(',')),
+        (0, _) => (None, Some('.')),
+        _ => match last {
+            Some(',') if commas == 1 => (Some(','), Some('.')),
+            Some('.') if points == 1 => (Some('.'), Some(',')),
+            _ => return None,
+        },
+    };
+    let (int, frac) = match decimal {
+        Some(d) => s.split_once(d)?,
+        None => (s, ""),
+    };
+    let int = match thousands {
+        Some(t) => {
+            let groups: Vec<&str> = int.split(t).collect();
+            let first = groups.first()?.len();
+            if !(1..=3).contains(&first) || groups[1..].iter().any(|g| g.len() != 3) {
+                return None;
+            }
+            groups.concat()
+        }
+        None => int.to_owned(),
+    };
+    Some(if decimal.is_some() {
+        format!("{int}.{frac}")
+    } else {
+        int
+    })
 }
 
 impl FundEntry {
@@ -694,6 +741,25 @@ valuation_point = "close 23:00 Europe/Stockholm"
         assert!(parse_units("-5").is_err());
         assert!(parse_units("abc").is_err());
         assert!(parse_units("inf").is_err());
+    }
+
+    #[test]
+    fn parse_units_reads_thousands_marks_when_they_cannot_be_decimals() {
+        // Both marks: the last one is the decimal sign.
+        assert_eq!(parse_units("1,234.5").unwrap(), Some(1234.5));
+        assert_eq!(parse_units("1.234,5").unwrap(), Some(1234.5));
+        assert_eq!(parse_units("22.315,13").unwrap(), Some(22315.13));
+        // The same mark more than once: thousands.
+        assert_eq!(parse_units("1,234,567").unwrap(), Some(1_234_567.0));
+        assert_eq!(parse_units("1.234.567").unwrap(), Some(1_234_567.0));
+        // One mark is still a decimal sign, as today.
+        assert_eq!(parse_units("13,657").unwrap(), Some(13.657));
+        assert_eq!(parse_units("13.657").unwrap(), Some(13.657));
+        // Thousands groups must have three digits; a decimal sign comes last.
+        assert!(parse_units("1,23,456").is_err());
+        assert!(parse_units("1.234.5").is_err());
+        assert!(parse_units("1,234.5,6").is_err());
+        assert!(parse_units("1.234,567.8").is_err());
     }
 
     #[test]
