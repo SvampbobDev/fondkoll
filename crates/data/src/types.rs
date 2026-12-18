@@ -166,16 +166,31 @@ pub struct PriceHistory {
 }
 
 impl PriceHistory {
-    /// Daily closes by trading date. A daily bar is stamped at the session's
-    /// open, which in UTC can fall on the previous evening (FX at London
-    /// midnight, Sydney), or for the current day at the latest trade (up to
-    /// the US close at 21:00 UTC): two hours later is within the trading date.
+    /// The date of `t` where the symbol trades, for a listing whose exchange
+    /// is known from its suffix; `None` for indices, futures and FX.
+    pub fn local_date(&self, t: DateTime<Utc>) -> Option<chrono::NaiveDate> {
+        let tz: chrono_tz::Tz = crate::exchanges::by_yahoo_symbol(self.symbol.as_str())?
+            .tz
+            .parse()
+            .ok()?;
+        Some(t.with_timezone(&tz).date_naive())
+    }
+
+    /// The trading date of a daily bar stamped `ts`. A daily bar is stamped
+    /// at the session's open, which in UTC can fall on the previous evening
+    /// (NZX, Sydney, FX at London midnight), or for the current day at the
+    /// latest trade. For a listing that is the date on its exchange. Without
+    /// one, two hours later is within the trading date (FX at London
+    /// midnight; the US close at 21:00 UTC).
+    pub fn trading_date(&self, ts: DateTime<Utc>) -> chrono::NaiveDate {
+        self.local_date(ts)
+            .unwrap_or_else(|| (ts + chrono::TimeDelta::hours(2)).date_naive())
+    }
+
+    /// Daily closes by trading date ([`Self::trading_date`]).
     pub fn daily_closes(&self) -> Vec<(chrono::NaiveDate, f64)> {
-        let mut out: Vec<(chrono::NaiveDate, f64)> = self
-            .bars
-            .iter()
-            .map(|b| ((b.ts + chrono::TimeDelta::hours(2)).date_naive(), b.close))
-            .collect();
+        let mut out: Vec<(chrono::NaiveDate, f64)> =
+            self.bars.iter().map(|b| (self.trading_date(b.ts), b.close)).collect();
         // A late bar replaces an earlier one with the same date.
         out.dedup_by(|later, earlier| {
             let same = later.0 == earlier.0;
@@ -245,5 +260,30 @@ mod tests {
         };
         let d = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
         assert_eq!(h.daily_closes(), vec![(d("2026-06-02"), 10.0), (d("2026-06-03"), 12.0)]);
+    }
+
+    #[test]
+    fn daily_closes_of_a_listing_use_its_exchange_date() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        // NZX opens at 10:00 NZDT, 21:00 UTC the evening before.
+        let h = PriceHistory {
+            symbol: Symbol::new("FPH.NZ"),
+            currency: None,
+            interval: Interval::D1,
+            bars: vec![
+                Bar {
+                    ts: t("2026-12-16T21:00:00Z"),
+                    close: 30.0,
+                },
+                Bar {
+                    ts: t("2026-12-17T21:00:00Z"),
+                    close: 31.0,
+                },
+            ],
+        };
+        let d = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+        assert_eq!(h.daily_closes(), vec![(d("2026-12-17"), 30.0), (d("2026-12-18"), 31.0)]);
+        // At 22:00 UTC on the 17th it is already the 18th in Auckland.
+        assert_eq!(h.local_date(t("2026-12-17T22:00:00Z")), Some(d("2026-12-18")));
     }
 }

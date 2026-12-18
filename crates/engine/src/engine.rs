@@ -92,6 +92,8 @@ const REFERENCE_RETENTION: TimeDelta = TimeDelta::days(14);
 const FX_FIX_DELAY: TimeDelta = TimeDelta::minutes(6);
 /// Wait between attempts to fetch FX at fixings.
 const FX_FIX_RETRY: TimeDelta = TimeDelta::minutes(5);
+/// Wait before fetching a symbol's daily closes again after a failure.
+const DAILY_RETRY: TimeDelta = TimeDelta::minutes(30);
 const MAX_IDLE: TimeDelta = TimeDelta::minutes(15);
 const MAX_ERRORS: usize = 8;
 
@@ -243,8 +245,9 @@ pub struct Engine {
     fx_fixes_tried: Option<DateTime<Utc>>,
     /// Day old intraday points were last thinned.
     thinned_on: Option<NaiveDate>,
-    /// Symbols whose daily closes were brought up to date, and on which day.
-    daily_checked: HashMap<Symbol, NaiveDate>,
+    /// When each symbol's daily closes are next due: tomorrow once brought up
+    /// to date, sooner after a failed fetch.
+    daily_due: HashMap<Symbol, DateTime<Utc>>,
     status: EngineStatus,
 }
 
@@ -281,7 +284,7 @@ impl Engine {
             fx_fixes: HashMap::new(),
             fx_fixes_tried: None,
             thinned_on: None,
-            daily_checked: HashMap::new(),
+            daily_due: HashMap::new(),
             status: EngineStatus::default(),
         };
         engine.forget_changed_valuations();

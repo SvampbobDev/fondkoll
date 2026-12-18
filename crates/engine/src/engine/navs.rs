@@ -209,18 +209,20 @@ impl Engine {
 
     /// Bring one symbol's stored daily closes up to date (`HISTORY_YEARS` on
     /// the first fetch, then the days since the last stored bar), each symbol
-    /// at most once a day. Returns whether more symbols are due today.
+    /// once a day, or again after `DAILY_RETRY` when the fetch failed.
+    /// Returns whether more symbols are due now.
     pub(super) async fn load_daily_bars(&mut self, now: DateTime<Utc>, publish: &dyn Fn(Arc<Snapshot>)) -> bool {
         let today = now.date_naive();
+        let tomorrow = (today + TimeDelta::days(1)).and_time(chrono::NaiveTime::MIN).and_utc();
         let due: Vec<Symbol> = self
             .daily_symbols()
             .into_iter()
-            .filter(|s| self.daily_checked.get(s) != Some(&today))
+            .filter(|s| self.daily_due.get(s).is_none_or(|t| now >= *t))
             .collect();
         let Some(symbol) = due.first().cloned() else {
             return false;
         };
-        self.daily_checked.insert(symbol.clone(), today);
+        self.daily_due.insert(symbol.clone(), tomorrow);
         let key = format!("daily:{symbol}");
         if self.sources.store.meta(&key).ok().flatten() == Some(today.to_string()) {
             return due.len() > 1;
@@ -243,8 +245,14 @@ impl Engine {
                 {
                     tracing::warn!("database: {e}");
                 }
-                // Today's bar is still moving; it is stored once the day is over.
-                h.bars.retain(|b| (b.ts + TimeDelta::hours(2)).date_naive() < today);
+                // Today's bar is still moving; it is stored once the day is
+                // over where the symbol trades.
+                let today_there = h.local_date(now).unwrap_or(today);
+                let bars = std::mem::take(&mut h.bars);
+                h.bars = bars
+                    .into_iter()
+                    .filter(|b| h.trading_date(b.ts) < today_there)
+                    .collect();
                 let stored = self.sources.store.put_bars(&h);
                 match stored.and_then(|n| {
                     tracing::debug!(%symbol, n, "stored daily closes");
@@ -255,7 +263,10 @@ impl Engine {
                 }
             }
             Ok(h) => tracing::warn!(%symbol, interval = ?h.interval, "daily closes came at another interval"),
-            Err(e) => tracing::warn!(%symbol, "daily closes: {e}"),
+            Err(e) => {
+                tracing::warn!(%symbol, "daily closes: {e}");
+                self.daily_due.insert(symbol, now + DAILY_RETRY);
+            }
         }
         due.len() > 1
     }
@@ -345,4 +356,74 @@ async fn fit_model(
     LinearModel::fit(&y, &rows, RegressionOptions::default())
         .map(Some)
         .map_err(|e| fondkoll_data::DataError::parse("proxy regression", e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use fondkoll_data::{Bar, DataError, QuoteSource, TimeRange};
+
+    use super::*;
+
+    /// Daily closes that fail on the first call.
+    struct Flaky {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl QuoteSource for Flaky {
+        fn id(&self) -> &str {
+            "flaky"
+        }
+
+        async fn latest(&self, _: &[Symbol]) -> fondkoll_data::Result<Vec<Quote>> {
+            Ok(Vec::new())
+        }
+
+        async fn history(&self, symbol: &Symbol, range: TimeRange, _: Interval) -> fondkoll_data::Result<PriceHistory> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(DataError::RateLimited("test".into()));
+            }
+            Ok(PriceHistory {
+                symbol: symbol.clone(),
+                // No currency, so no FX closes join the daily symbols.
+                currency: None,
+                interval: Interval::D1,
+                bars: vec![Bar {
+                    ts: range.end - TimeDelta::days(2),
+                    close: 100.0,
+                }],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_daily_closes_are_retried_the_same_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "data_dir = \"{}\"\nbase_currency = \"SEK\"\nbenchmarks = [\"SPY\"]\n[[fund]]\nisin = \"SE0000538944\"\nname = \"Tech\"\nnav_currency = \"SEK\"\n",
+            dir.path().display().to_string().replace('\\', "/")
+        );
+        let cfg = Config::from_toml(&toml).unwrap();
+        let mut engine = Engine::new(cfg.clone(), Sources::from_config(&cfg).unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        engine.sources.quotes = Arc::new(Flaky { calls: calls.clone() });
+        let spy = Symbol::new("SPY");
+        let stored = |e: &Engine| e.sources.store.last_bar_time(&spy, Interval::D1).unwrap();
+        let now: DateTime<Utc> = "2026-12-16T10:00:00Z".parse().unwrap();
+
+        engine.load_daily_bars(now, &|_| {}).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(stored(&engine).is_none());
+        // Not again at once, but well before tomorrow.
+        engine.load_daily_bars(now + TimeDelta::minutes(1), &|_| {}).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        engine.load_daily_bars(now + TimeDelta::hours(1), &|_| {}).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(stored(&engine).is_some());
+        // Done for the day once it worked.
+        engine.load_daily_bars(now + TimeDelta::hours(3), &|_| {}).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
 }

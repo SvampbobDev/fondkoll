@@ -358,7 +358,9 @@ impl QuoteSource for YahooSource {
             6..=31 => ("1mo", interval),
             32..=INTRADAY_RANGE_DAYS if interval < Interval::H1 => ("60d", interval),
             32..=93 => ("3mo", interval),
-            _ => ("1y", interval),
+            94..=365 => ("1y", interval),
+            366..=730 => ("2y", interval),
+            _ => ("5y", interval),
         };
         let start = Utc::now() - TimeDelta::days(i64::from(days.max(1)));
         let interval = if range == "60d" {
@@ -552,6 +554,23 @@ mod tests {
         let y = source(&server);
         let out = y.recent(&[Symbol::new("VOD.L")], 80, Interval::M15).await.unwrap();
         assert_eq!(out[0].interval, Interval::M15);
+    }
+
+    #[tokio::test]
+    async fn recent_beyond_a_year_asks_for_two_years() {
+        // The proxy regression asks for its whole NAV history, ~400 days.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v7/finance/spark"))
+            .and(query_param("range", "2y"))
+            .and(query_param("interval", "1h"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(fixture("yahoo_spark.json")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let y = source(&server);
+        let out = y.recent(&[Symbol::new("VOD.L")], 405, Interval::H1).await.unwrap();
+        assert_eq!(out[0].interval, Interval::H1);
     }
 
     #[tokio::test]
