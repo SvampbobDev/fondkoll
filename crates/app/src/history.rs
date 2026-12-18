@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
@@ -115,6 +116,27 @@ pub struct HistoryView {
     day: HashMap<Isin, NaiveDate>,
     /// Outcome of the last CSV export: the folder, or what went wrong.
     exported: Option<Result<(PathBuf, String), String>>,
+    /// The chart's lines and what they were built for.
+    lines: Option<(LinesKey, Arc<Lines>)>,
+}
+
+/// A fund on the chart: ISIN, name and NAV currency.
+type LineFund = (Isin, String, Currency);
+
+/// What the chart's lines are built from.
+#[derive(Debug, PartialEq)]
+struct LinesKey {
+    funds: Vec<LineFund>,
+    base: Currency,
+    in_base: bool,
+    picked: Vec<String>,
+}
+
+/// The chart's lines, and the picked benchmarks without stored prices.
+#[derive(Debug)]
+struct Lines {
+    shown: Vec<Shown>,
+    no_prices: Vec<String>,
 }
 
 impl Default for HistoryView {
@@ -133,6 +155,7 @@ impl Default for HistoryView {
             curves: HashMap::new(),
             day: HashMap::new(),
             exported: None,
+            lines: None,
         }
     }
 }
@@ -142,10 +165,7 @@ impl HistoryView {
         let db_dir = db_path.parent().map(PathBuf::from).unwrap_or_default();
         if snap.status.last_update != self.loaded_for {
             self.loaded_for = snap.status.last_update;
-            self.navs.clear();
-            self.fx.clear();
-            self.bench.clear();
-            self.curves.clear();
+            self.clear_caches();
         }
         if let Err(e) = self.ensure_reader(db_path) {
             ui.label(RichText::new(t!("history-unavailable", error = e)).color(MUTED));
@@ -153,42 +173,25 @@ impl HistoryView {
         }
 
         self.range_and_compare(ui, snap, f);
-        let funds: Vec<&FundView> = std::iter::once(f)
+        let funds: Vec<LineFund> = std::iter::once(f)
             .chain(
                 snap.funds
                     .iter()
                     .filter(|x| x.isin != f.isin && self.compare.contains(&x.isin)),
             )
-            .collect();
-        for x in &funds {
-            self.load_navs(x.isin);
-        }
-        let mut lines: Vec<Shown> = funds
-            .iter()
-            .map(|x| {
-                let navs = self.navs[&x.isin].clone();
-                self.shown(&x.name, &navs, Some(x.nav_currency), x.base_currency, false)
-            })
+            .map(|x| (x.isin, x.name.clone(), x.nav_currency))
             .collect();
         let picked: Vec<String> = Self::benchmark_choices(snap, f)
             .into_iter()
             .filter(|s| self.benchmarks.contains(s))
             .collect();
-        let mut no_prices = Vec::new();
-        for s in &picked {
-            self.load_benchmark(s);
-            let (currency, closes) = self.bench[s].clone();
-            if closes.len() < 2 {
-                no_prices.push(s.clone());
-                continue;
-            }
-            lines.push(self.shown(s, &closes, currency, f.base_currency, true));
-        }
+        let built = self.lines(funds, f.base_currency, picked);
+        let (lines, no_prices) = (&built.shown, &built.no_prices);
         if lines[0].series.len() < 2 {
             ui.add_space(8.0);
             ui.label(RichText::new(t!("history-no-prices")).color(MUTED));
         } else {
-            self.chart(ui, f.isin, &lines);
+            self.chart(ui, f.isin, lines);
             if !no_prices.is_empty() {
                 ui.label(
                     RichText::new(t!("history-no-bench-prices", symbols = no_prices.join(", ")))
@@ -197,7 +200,7 @@ impl HistoryView {
                 );
             }
             ui.add_space(8.0);
-            self.returns_table(ui, f.isin, &lines);
+            self.returns_table(ui, f.isin, lines);
         }
         ui.add_space(14.0);
         self.past_days(ui, f);
@@ -261,10 +264,7 @@ impl HistoryView {
             Ok(store) => {
                 self.reader = Some(Reader { path, store });
                 self.reader_error = None;
-                self.navs.clear();
-                self.fx.clear();
-                self.bench.clear();
-                self.curves.clear();
+                self.clear_caches();
                 Ok(())
             }
             Err(e) => {
@@ -273,6 +273,51 @@ impl HistoryView {
                 Err(e.to_string())
             }
         }
+    }
+
+    fn clear_caches(&mut self) {
+        self.navs.clear();
+        self.fx.clear();
+        self.bench.clear();
+        self.curves.clear();
+        self.lines = None;
+    }
+
+    /// The chart's lines: `funds` (the shown fund first, then the compared
+    /// ones), then the `picked` benchmarks, in their own currencies or in
+    /// `base`. Built again only when what is asked for changes or the caches
+    /// are cleared, not on every frame.
+    fn lines(&mut self, funds: Vec<LineFund>, base: Currency, picked: Vec<String>) -> Arc<Lines> {
+        let key = LinesKey {
+            funds,
+            base,
+            in_base: self.in_base,
+            picked,
+        };
+        if let Some((k, lines)) = &self.lines
+            && *k == key
+        {
+            return lines.clone();
+        }
+        let mut shown = Vec::new();
+        for (isin, name, currency) in &key.funds {
+            self.load_navs(*isin);
+            let navs = self.navs[isin].clone();
+            shown.push(self.shown(name, &navs, Some(*currency), base, false));
+        }
+        let mut no_prices = Vec::new();
+        for s in &key.picked {
+            self.load_benchmark(s);
+            let (currency, closes) = self.bench[s].clone();
+            if closes.len() < 2 {
+                no_prices.push(s.clone());
+                continue;
+            }
+            shown.push(self.shown(s, &closes, currency, base, true));
+        }
+        let lines = Arc::new(Lines { shown, no_prices });
+        self.lines = Some((key, lines.clone()));
+        lines
     }
 
     fn store(&self) -> &Store {
@@ -755,5 +800,44 @@ fn period_name(p: Period) -> String {
         Period::YearToDate => t!("history-period-ytd"),
         Period::Years(y) => t!("history-period-years", n = y),
         Period::Max => t!("history-period-max"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_built_again_only_when_something_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.db");
+        let isin: Isin = "SE0000538944".parse().unwrap();
+        let nav = |date: &str, value| NavPoint {
+            date: date.parse().unwrap(),
+            value,
+            currency: Currency::SEK,
+        };
+        Store::open(&path)
+            .unwrap()
+            .put_navs(&isin, "test", &[nav("2026-12-10", 100.0), nav("2026-12-11", 101.0)])
+            .unwrap();
+        let mut v = HistoryView::default();
+        v.ensure_reader(path).unwrap();
+        let funds = || vec![(isin, "Tech".to_owned(), Currency::SEK)];
+
+        let a = v.lines(funds(), Currency::SEK, Vec::new());
+        assert_eq!(a.shown[0].series.len(), 2);
+        let b = v.lines(funds(), Currency::SEK, Vec::new());
+        assert!(Arc::ptr_eq(&a, &b), "the same frame again reuses the lines");
+        v.in_base = true;
+        let c = v.lines(funds(), Currency::SEK, Vec::new());
+        assert!(!Arc::ptr_eq(&b, &c));
+        let d = v.lines(funds(), Currency::SEK, vec!["SPY".into()]);
+        assert!(!Arc::ptr_eq(&c, &d));
+        assert_eq!(d.no_prices, ["SPY"]);
+        // A finished engine update clears the caches.
+        v.clear_caches();
+        let e = v.lines(funds(), Currency::SEK, vec!["SPY".into()]);
+        assert!(!Arc::ptr_eq(&d, &e));
     }
 }
