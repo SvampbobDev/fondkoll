@@ -128,6 +128,8 @@ pub struct FundEntry {
     pub source_keys: BTreeMap<String, String>,
     /// How many units you own, as typed (see [`parse_units`]); empty: none.
     pub units: String,
+    /// Overrides `[defaults] fresher_weights`; `None` uses the default.
+    pub fresher_weights: Option<bool>,
 }
 
 /// A number of units as typed: either decimal separator, spaces (also
@@ -164,6 +166,7 @@ impl FundEntry {
             proxies: f.proxies.iter().map(ToString::to_string).collect(),
             source_keys: f.source_keys.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             units: f.units.map(|u| u.to_string()).unwrap_or_default(),
+            fresher_weights: f.fresher_weights,
         }
     }
 
@@ -216,6 +219,12 @@ impl FundEntry {
             t["hedged"] = value(true);
         } else {
             t.remove("hedged");
+        }
+        match self.fresher_weights {
+            Some(on) => t["fresher_weights"] = value(on),
+            None => {
+                t.remove("fresher_weights");
+            }
         }
         let set_list = |t: &mut Table, key: &str, list: Option<&[String]>| match list {
             Some(l) => t[key] = value(array(l)),
@@ -407,6 +416,11 @@ impl ConfigDocument {
         let d = self.table_mut("defaults");
         d["holdings"] = value(array(holdings));
         d["nav"] = value(array(nav));
+    }
+
+    /// Set whether filings' largest holdings take Avanza's newer weights.
+    pub fn set_fresher_weights(&mut self, on: bool) {
+        self.table_mut("defaults")["fresher_weights"] = value(on);
     }
 
     /// Add a fund, or update the one with the same ISIN (or `previous_isin`,
@@ -918,5 +932,31 @@ valuation_point = "close 23:00 Europe/Stockholm"
         let cfg = d.save().unwrap();
         assert_eq!(cfg.base_currency, Currency::EUR);
         assert!(path.is_file());
+    }
+
+    #[test]
+    fn fresher_weights_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc(&dir);
+        d.set_fresher_weights(false);
+        let mut entry = FundEntry::from_config(&d.config().unwrap().funds[0]);
+        entry.fresher_weights = Some(true);
+        d.upsert_fund(&entry, None).unwrap();
+        let cfg = d.save().unwrap();
+        assert!(!cfg.defaults.fresher_weights);
+        assert_eq!(cfg.funds[0].fresher_weights, Some(true));
+        assert_eq!(FundEntry::from_config(&cfg.funds[0]).fresher_weights, Some(true));
+        assert!(std::fs::read_to_string(d.path()).unwrap().contains("# keep this"));
+
+        entry.fresher_weights = None;
+        d.upsert_fund(&entry, None).unwrap();
+        let cfg = d.save().unwrap();
+        assert_eq!(cfg.funds[0].fresher_weights, None);
+        let text = std::fs::read_to_string(d.path()).unwrap();
+        assert_eq!(
+            text.matches("fresher_weights").count(),
+            1,
+            "only the default is left: {text}"
+        );
     }
 }
