@@ -78,6 +78,7 @@ impl HoldingsSource for AvanzaHoldingsSource {
             source_id: SOURCE_ID.into(),
             holdings,
             country_weights: guide.country_weights(),
+            refresh: Default::default(),
         }))
     }
 }

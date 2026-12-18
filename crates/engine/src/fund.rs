@@ -411,6 +411,7 @@ mod tests {
                     holding(Some("SE0000242455"), 0.2, AssetClass::Bond),
                 ],
                 country_weights: Vec::new(),
+                refresh: Default::default(),
             },
             &tables,
         );

@@ -893,6 +893,7 @@ mod tests {
                 })
                 .collect(),
             country_weights: Vec::new(),
+            refresh: Default::default(),
         };
         s.put_holdings(&snap("2026-06-30", "fi_se", 2)).unwrap();
         s.put_holdings(&snap("2026-09-30", "fi_se", 3)).unwrap();

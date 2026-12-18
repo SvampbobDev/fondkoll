@@ -332,6 +332,7 @@ impl HoldingsSource for SecNportSource {
             source_id: SOURCE_ID.into(),
             holdings,
             country_weights: Vec::new(),
+            refresh: Default::default(),
         }))
     }
 }
