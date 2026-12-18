@@ -618,16 +618,7 @@ impl<'a> TimeChart<'a> {
         }
 
         // The legend row, when there is more than one line.
-        let items: Vec<LegendItem> = series
-            .iter()
-            .filter(|s| s.in_legend)
-            .map(|s| LegendItem {
-                name: s.name.clone(),
-                color: s.color,
-                swatch: s.swatch(),
-            })
-            .chain(self.legend_extra)
-            .collect();
+        let items = legend_items(series, self.legend_extra);
         if items.len() > 1 {
             ui.horizontal_wrapped(|ui| {
                 for item in &items {
@@ -644,6 +635,23 @@ impl<'a> TimeChart<'a> {
         });
         response
     }
+}
+
+/// The legend's entries: one per line name, so a line drawn in pieces (live and
+/// filled-in runs) is listed once, then `extra`.
+fn legend_items(series: &[Series], extra: Vec<LegendItem>) -> Vec<LegendItem> {
+    let mut items: Vec<LegendItem> = Vec::new();
+    for s in series.iter().filter(|s| s.in_legend) {
+        if !items.iter().any(|i| i.name == s.name) {
+            items.push(LegendItem {
+                name: s.name.clone(),
+                color: s.color,
+                swatch: s.swatch(),
+            });
+        }
+    }
+    items.extend(extra);
+    items
 }
 
 /// Whether two ranges are the same but for rounding.
@@ -774,6 +782,19 @@ mod tests {
 
     use super::*;
     use crate::i18n::Language;
+
+    #[test]
+    fn a_line_drawn_in_pieces_is_one_legend_entry() {
+        let pts = vec![[0.0, 0.0], [1.0, 1.0]];
+        let est = |c| Series::line("Estimate (SEK)", pts.clone(), c, 2.0);
+        let series = [
+            est(Color32::GREEN),
+            est(Color32::GREEN),
+            Series::line("NAV", pts.clone(), Color32::GRAY, 1.0),
+        ];
+        let names: Vec<String> = legend_items(&series, Vec::new()).into_iter().map(|i| i.name).collect();
+        assert_eq!(names, ["Estimate (SEK)", "NAV"]);
+    }
 
     #[test]
     fn time_step_gives_room_for_labels() {
