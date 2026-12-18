@@ -77,22 +77,13 @@ impl Engine {
                 None => {
                     let fund = &mut self.funds[i];
                     fund.holdings_checked = Some(now - HOLDINGS_RECHECK + HOLDINGS_RETRY);
-                    let tried: Vec<String> = result
-                        .attempts
-                        .iter()
-                        .map(|a| match &a.outcome {
-                            AttemptOutcome::Failed(e) => format!("{}: {e}", a.source_id),
-                            AttemptOutcome::NotCovered => format!("{}: not covered", a.source_id),
-                            AttemptOutcome::UnknownSource => format!("{}: unknown source", a.source_id),
-                            AttemptOutcome::Found { .. } => a.source_id.clone(),
-                        })
-                        .collect();
+                    let tried = fondkoll_data::describe_attempts(&result.attempts);
                     if fund.snapshot.is_none() {
-                        fund.problem = Some(format!("No holdings found ({})", tried.join("; ")));
+                        fund.problem = Some(format!("No holdings found ({tried})"));
                     }
                     // Funds estimated from proxies alone need no holdings.
                     let proxy_only = self.cfg.holdings_order(&fund.cfg).iter().any(|s| s == "proxy");
-                    let msg = format!("holdings for {name}: {}", tried.join("; "));
+                    let msg = format!("holdings for {name}: {tried}");
                     if proxy_only {
                         tracing::info!("{msg}");
                     } else {

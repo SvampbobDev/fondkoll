@@ -1,20 +1,27 @@
-//! Fallback chains over holdings sources.
+//! Fallback chains: sources asked in a configured order until one answers.
+//! [`HoldingsChain`] here and [`crate::NavChain`] share [`try_in_order`].
+//!
+//! Chain entries are source ids, optionally with a parameter after a colon
+//! (`"yahoo:0P0000XXXX.ST"`). The parameter is passed to the source as its
+//! `source_keys` entry, the same as `source_keys = { yahoo = "..." }`.
 
 use std::sync::Arc;
 
 use chrono::NaiveDate;
 use fondkoll_core::HoldingsSnapshot;
 
+use crate::error::Result;
 use crate::traits::HoldingsSource;
 use crate::types::FundQuery;
 
 /// What happened when one source in the chain was asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttemptOutcome {
+    /// It answered with `count` items (holdings or NAVs), the latest as of
+    /// `as_of`.
     Found {
         as_of: NaiveDate,
-        holdings: usize,
-        disclosed_weight: f64,
+        count: usize,
     },
     NotCovered,
     Failed(String),
@@ -26,6 +33,82 @@ pub enum AttemptOutcome {
 pub struct Attempt {
     pub source_id: String,
     pub outcome: AttemptOutcome,
+}
+
+impl std::fmt::Display for Attempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let id = &self.source_id;
+        match &self.outcome {
+            AttemptOutcome::Found { .. } => write!(f, "{id}"),
+            AttemptOutcome::NotCovered => write!(f, "{id}: not covered"),
+            AttemptOutcome::Failed(e) => write!(f, "{id}: {e}"),
+            AttemptOutcome::UnknownSource => write!(f, "{id}: unknown source"),
+        }
+    }
+}
+
+/// Attempts as one line for logs and problems: `"a: not covered; b: …"`.
+pub fn describe(attempts: &[Attempt]) -> String {
+    attempts.iter().map(Attempt::to_string).collect::<Vec<_>>().join("; ")
+}
+
+/// Split `"id:param"` into the id and optional parameter.
+pub fn split_entry(entry: &str) -> (&str, Option<&str>) {
+    match entry.split_once(':') {
+        Some((id, p)) if !p.trim().is_empty() => (id.trim(), Some(p.trim())),
+        Some((id, _)) => (id.trim(), None),
+        None => (entry.trim(), None),
+    }
+}
+
+/// Ask the `sources` named in `order` one by one with `ask`, until one
+/// answers `Some`. Errors are logged and recorded, and the next source is
+/// tried. `found` gives an answer's date and item count for its attempt.
+/// Returns the answer with its source id, and every attempt.
+pub(crate) async fn try_in_order<S: ?Sized, T>(
+    sources: &[Arc<S>],
+    id_of: impl Fn(&S) -> &str,
+    fund: &FundQuery,
+    order: &[String],
+    what: &str,
+    ask: impl AsyncFn(&S, &FundQuery) -> Result<Option<T>>,
+    found: impl Fn(&T) -> (NaiveDate, usize),
+) -> (Option<(String, T)>, Vec<Attempt>) {
+    let mut attempts = Vec::new();
+    for entry in order {
+        let (id, param) = split_entry(entry);
+        let attempt = |outcome| Attempt {
+            source_id: id.to_owned(),
+            outcome,
+        };
+        let Some(source) = sources.iter().find(|s| id_of(s) == id) else {
+            attempts.push(attempt(AttemptOutcome::UnknownSource));
+            continue;
+        };
+        let keyed;
+        let query = match param {
+            Some(p) => {
+                let mut q = fund.clone();
+                q.source_keys.insert(id.to_owned(), p.to_owned());
+                keyed = q;
+                &keyed
+            }
+            None => fund,
+        };
+        match ask(source, query).await {
+            Ok(Some(answer)) => {
+                let (as_of, count) = found(&answer);
+                attempts.push(attempt(AttemptOutcome::Found { as_of, count }));
+                return (Some((id.to_owned(), answer)), attempts);
+            }
+            Ok(None) => attempts.push(attempt(AttemptOutcome::NotCovered)),
+            Err(e) => {
+                tracing::warn!(source = id, error = %e, "{what} source failed");
+                attempts.push(attempt(AttemptOutcome::Failed(e.to_string())));
+            }
+        }
+    }
+    (None, attempts)
 }
 
 /// The chain's result: the chosen snapshot plus a log of every attempt, so
@@ -62,57 +145,23 @@ impl HoldingsChain {
         self.sources.iter().map(|s| s.id()).collect()
     }
 
-    /// Ask the sources named in `order` one by one. Errors are recorded and
-    /// the next source is tried.
+    /// Ask the sources named in `order` one by one for the fund's holdings;
+    /// the first snapshot wins.
     pub async fn fetch(&self, fund: &FundQuery, order: &[String]) -> ChainResult {
-        let mut result = ChainResult::default();
-        for entry in order {
-            // `id:key` passes `key` to the source as `source_keys[id]`.
-            let (id, param) = crate::nav::split_entry(entry);
-            let id = id.to_owned();
-            let Some(source) = self.sources.iter().find(|s| s.id() == id) else {
-                result.attempts.push(Attempt {
-                    source_id: id,
-                    outcome: AttemptOutcome::UnknownSource,
-                });
-                continue;
-            };
-            let query;
-            let fund = match param {
-                Some(p) => {
-                    let mut q = fund.clone();
-                    q.source_keys.insert(id.clone(), p.to_owned());
-                    query = q;
-                    &query
-                }
-                None => fund,
-            };
-            let outcome = match source.holdings(fund).await {
-                Ok(Some(snap)) => {
-                    let outcome = AttemptOutcome::Found {
-                        as_of: snap.as_of,
-                        holdings: snap.holdings.len(),
-                        disclosed_weight: snap.disclosed_weight(),
-                    };
-                    result.snapshot = Some(snap);
-                    result.attempts.push(Attempt {
-                        source_id: id.clone(),
-                        outcome,
-                    });
-                    return result;
-                }
-                Ok(None) => AttemptOutcome::NotCovered,
-                Err(e) => {
-                    tracing::warn!(source = %id, error = %e, "holdings source failed");
-                    AttemptOutcome::Failed(e.to_string())
-                }
-            };
-            result.attempts.push(Attempt {
-                source_id: id.clone(),
-                outcome,
-            });
+        let (found, attempts) = try_in_order(
+            &self.sources,
+            |s| s.id(),
+            fund,
+            order,
+            "holdings",
+            async |s, q| s.holdings(q).await,
+            |snap| (snap.as_of, snap.holdings.len()),
+        )
+        .await;
+        ChainResult {
+            snapshot: found.map(|(_, snap)| snap),
+            attempts,
         }
-        result
     }
 }
 
@@ -153,6 +202,13 @@ mod tests {
         }))
     }
 
+    #[test]
+    fn entries_split() {
+        assert_eq!(split_entry("yahoo:0P0000.ST"), ("yahoo", Some("0P0000.ST")));
+        assert_eq!(split_entry("avanza"), ("avanza", None));
+        assert_eq!(split_entry("yahoo:"), ("yahoo", None));
+    }
+
     #[tokio::test]
     async fn falls_through_errors_and_misses() {
         let chain = HoldingsChain::new()
@@ -173,7 +229,11 @@ mod tests {
         assert_eq!(outcomes[0], ("x", &AttemptOutcome::UnknownSource));
         assert!(matches!(outcomes[1].1, AttemptOutcome::Failed(_)));
         assert_eq!(outcomes[2], ("none", &AttemptOutcome::NotCovered));
-        assert!(matches!(outcomes[3].1, AttemptOutcome::Found { holdings: 0, .. }));
+        assert!(matches!(outcomes[3].1, AttemptOutcome::Found { count: 0, .. }));
+        assert_eq!(
+            describe(&r.attempts[..3]),
+            "x: unknown source; a: configuration error: boom; none: not covered"
+        );
     }
 
     struct NeedsKey;

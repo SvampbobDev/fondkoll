@@ -44,17 +44,8 @@ impl Engine {
                     self.funds[i].last_nav = nav;
                 }
                 None if first => {
-                    let tried: Vec<String> = result
-                        .attempts
-                        .iter()
-                        .map(|a| match &a.outcome {
-                            AttemptOutcome::Failed(e) => format!("{}: {e}", a.source_id),
-                            AttemptOutcome::NotCovered => format!("{}: not covered", a.source_id),
-                            AttemptOutcome::UnknownSource => format!("{}: not configured", a.source_id),
-                            AttemptOutcome::Found { .. } => a.source_id.clone(),
-                        })
-                        .collect();
-                    tracing::info!(fund = %isin, "no NAV source: {}", tried.join("; "));
+                    let tried = fondkoll_data::describe_attempts(&result.attempts);
+                    tracing::info!(fund = %isin, "no NAV source: {tried}");
                 }
                 None => {}
             }
