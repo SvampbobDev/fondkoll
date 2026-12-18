@@ -177,6 +177,7 @@ header-holdings = Holdings: { $kind } ({ $source }) as of { $date } · { $positi
     [one] 1 position
    *[other] { $positions } positions
 } · { $disclosed } disclosed · { $mapped } matched to market symbols
+header-holdings-reweighted = { " · " }largest holdings re-weighted from { $source } as of { $date }
 header-holdings-pending = { " · " }{ $n } still to look up
 header-kind-regulatory = regulatory filing
 header-kind-issuer = fund company file
@@ -438,6 +439,10 @@ settings-alert-move-hover = A desktop notification once per fund and day when th
 settings-alert-nav = Alert when the official price differs
 settings-alert-nav-hover = A desktop notification when an official price differs at least this much from the final estimate
 settings-off = off
+settings-on = on
+settings-fresher-weights = Update the largest holdings with Avanza's newer weights
+settings-fresher-weights-help = Filings are 2–3 months old; Avanza lists the largest holdings about a month after the fact. Used when Avanza's list is newer.
+settings-fund-fresher-weights = Newer weights from Avanza
 settings-data-folder = Data folder
 settings-holdings-files = Holdings files
 settings-nav-files = Official price files

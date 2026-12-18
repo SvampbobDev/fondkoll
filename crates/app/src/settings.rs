@@ -178,6 +178,8 @@ struct Draft {
     navs_dir: String,
     holdings_order: String,
     nav_order: String,
+    /// Re-weight filings' largest holdings to Avanza's newer weights.
+    fresher_weights: bool,
     credentials: Vec<(CredentialKey, CredentialEntry)>,
     /// Rows of each table in `MAPPINGS`, in the same order.
     mappings: [Vec<Mapping>; 3],
@@ -212,6 +214,7 @@ impl Draft {
             navs_dir: dir(&cfg.navs_dir),
             holdings_order: join(&cfg.defaults.holdings),
             nav_order: join(&cfg.defaults.nav),
+            fresher_weights: cfg.defaults.fresher_weights,
             credentials: {
                 // A value in the file wins (it is newer); else the stored one.
                 let store = secrets::store_for(Some(doc.path()));
@@ -328,6 +331,9 @@ impl Draft {
         if split(&self.holdings_order) != split(&was.holdings_order) || split(&self.nav_order) != split(&was.nav_order)
         {
             doc.set_default_sources(&split(&self.holdings_order), &split(&self.nav_order));
+        }
+        if self.fresher_weights != was.fresher_weights {
+            doc.set_fresher_weights(self.fresher_weights);
         }
         let store = secrets::store_for(Some(doc.path()));
         for ((k, c), (_, before)) in self.credentials.iter().zip(&was.credentials) {
@@ -845,6 +851,17 @@ fn fund_editor(ui: &mut Ui, ed: &mut FundEditor) -> Option<bool> {
                     ui.label(t!("settings-holdings-sources"));
                     order_field(ui, &mut ed.default_holdings, &mut ed.holdings);
                     ui.end_row();
+                    ui.label(t!("settings-fund-fresher-weights"));
+                    ui.horizontal(|ui| {
+                        for (value, text) in [
+                            (None, t!("settings-default")),
+                            (Some(true), t!("settings-on")),
+                            (Some(false), t!("settings-off")),
+                        ] {
+                            ui.radio_value(&mut ed.entry.fresher_weights, value, text);
+                        }
+                    });
+                    ui.end_row();
                     ui.label(t!("settings-nav-sources"));
                     order_field(ui, &mut ed.default_nav, &mut ed.nav);
                     ui.end_row();
@@ -1006,6 +1023,10 @@ fn sources_tab(ui: &mut Ui, d: &mut Draft) {
     ] {
         ui.label(title);
         ui.add(egui::TextEdit::singleline(text).desired_width(520.0));
+        if holdings {
+            ui.checkbox(&mut d.fresher_weights, t!("settings-fresher-weights"));
+            ui.label(RichText::new(t!("settings-fresher-weights-help")).small().color(MUTED));
+        }
         let ids = if holdings { HOLDINGS_SOURCES } else { NAV_SOURCES };
         for id in ids {
             let help = if holdings {
@@ -1349,5 +1370,27 @@ mod tests {
         d.language = Language::Sv;
         assert_eq!(d.save().unwrap().language, Language::Sv);
         assert_eq!(Draft::load(path).unwrap().language, Language::Sv);
+    }
+
+    #[test]
+    fn draft_saves_fresher_weights() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fondkoll.toml");
+        std::fs::write(&path, "# mine\n[[fund]]\nisin = \"SE0000709123\"\nname = \"Tech\"\n").unwrap();
+        let mut d = Draft::load(path.clone()).unwrap();
+        assert!(d.fresher_weights, "on by default");
+        d.save().unwrap();
+        assert!(
+            !std::fs::read_to_string(&path).unwrap().contains("fresher_weights"),
+            "unchanged is not written"
+        );
+        d.fresher_weights = false;
+        d.funds[0].0.fresher_weights = Some(true);
+        let cfg = d.save().unwrap();
+        assert!(!cfg.defaults.fresher_weights);
+        assert_eq!(cfg.funds[0].fresher_weights, Some(true));
+        let d = Draft::load(path).unwrap();
+        assert!(!d.fresher_weights);
+        assert_eq!(d.funds[0].0.fresher_weights, Some(true));
     }
 }
