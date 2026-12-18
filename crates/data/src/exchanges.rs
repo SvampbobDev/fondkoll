@@ -1,7 +1,7 @@
 //! Static exchange reference data: MIC, Yahoo symbol suffix and exchange
 //! codes, OpenFIGI composite exchange codes, country, currency and time zone.
 //!
-//! Stage 3's market calendar uses the same table (plus `markets.toml` for
+//! The market calendar ([`crate::calendar`]) uses the same table (plus `markets.toml` for
 //! sessions and holidays).
 
 use fondkoll_core::{CountryCode, Currency};

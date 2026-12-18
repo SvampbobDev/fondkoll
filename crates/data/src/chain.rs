@@ -1,5 +1,5 @@
 //! Fallback chains: sources asked in a configured order until one answers.
-//! [`HoldingsChain`] here and [`crate::NavChain`] share [`try_in_order`].
+//! [`HoldingsChain`] here and [`crate::NavChain`] share `try_in_order`.
 //!
 //! Chain entries are source ids, optionally with a parameter after a colon
 //! (`"yahoo:0P0000XXXX.ST"`). The parameter is passed to the source as its

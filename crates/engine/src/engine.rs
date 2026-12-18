@@ -87,14 +87,15 @@ const MAX_DAILY_RETURN: f64 = 0.25;
 const AFTER_CLOSE_GRACE: TimeDelta = TimeDelta::minutes(20);
 /// Saved reference prices are kept this long.
 const REFERENCE_RETENTION: TimeDelta = TimeDelta::days(14);
-/// Longest sleep while nothing is open.
 /// How long after an FX fixing its 5-minute bar is asked for.
 const FX_FIX_DELAY: TimeDelta = TimeDelta::minutes(6);
 /// Wait between attempts to fetch FX at fixings.
 const FX_FIX_RETRY: TimeDelta = TimeDelta::minutes(5);
 /// Wait before fetching a symbol's daily closes again after a failure.
 const DAILY_RETRY: TimeDelta = TimeDelta::minutes(30);
+/// Longest sleep while nothing is open.
 const MAX_IDLE: TimeDelta = TimeDelta::minutes(15);
+/// Errors kept in the status for the UI.
 const MAX_ERRORS: usize = 8;
 
 /// Holdings source ids the engine handles itself rather than the chain.
@@ -556,8 +557,6 @@ fn gaps(r: DateTime<Utc>, stored: &[DateTime<Utc>], now: DateTime<Utc>, min_gap:
         .collect()
 }
 
-/// The quote currency of a `USD{CCY}=X` FX symbol.
-/// `symbols` plus the USD→currency FX symbols for `currencies`.
 /// End times of the bars at `interval` of `symbols`.
 fn bar_ends<'a>(
     bars: &'a HashMap<Symbol, PriceHistory>,
@@ -571,6 +570,7 @@ fn bar_ends<'a>(
         .flat_map(move |h| h.bars.iter().map(move |b| b.ts + step))
 }
 
+/// `symbols` plus the USD→currency FX symbols for `currencies`.
 fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symbol> {
     let fx = currencies
         .iter()
@@ -579,6 +579,7 @@ fn with_fx(symbols: HashSet<Symbol>, currencies: &HashSet<Currency>) -> Vec<Symb
     symbols.into_iter().chain(fx).collect()
 }
 
+/// The quote currency of a `USD{CCY}=X` FX symbol.
 fn fx_currency(s: &Symbol) -> Option<Currency> {
     s.as_str().strip_prefix("USD")?.strip_suffix("=X")?.parse().ok()
 }

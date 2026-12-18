@@ -3,9 +3,9 @@
 //! API keys are never part of the code. Each one is read from an environment
 //! variable (name configurable) or, failing that, from the config file.
 //!
-//! Lookup order for the file: `--config <path>`, then `FONDKOLL_CONFIG`,
-//! then `./fondkoll.toml`, then the platform config directory
-//! (`%APPDATA%\fondkoll\fondkoll.toml` on Windows).
+//! The file is `--config <path>`, else `FONDKOLL_CONFIG`, else the platform
+//! config directory (`%APPDATA%\fondkoll\fondkoll.toml` on Windows); see
+//! [`Config::locate`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
